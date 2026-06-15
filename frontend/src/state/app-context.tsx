@@ -21,6 +21,8 @@ interface AppContextValue {
   loadingMessages: boolean;
   authMode: "login" | "register";
   error: string | null;
+  searchQuery: string;
+  setSearchQuery: (query: string) => void;
   setAuthMode: (mode: "login" | "register") => void;
   signIn: (email: string, password: string) => Promise<void>;
   registerAccount: (email: string, password: string) => Promise<void>;
@@ -47,6 +49,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [error, setError] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
 
   useEffect(() => {
     setTokenState(getToken());
@@ -71,6 +74,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setConversations([]);
     setActiveConversationId(null);
     setMessages([]);
+    setSearchQuery("");
   }
 
   async function refreshConversations(): Promise<void> {
@@ -141,6 +145,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loadingMessages,
       authMode,
       error,
+      searchQuery,
+      setSearchQuery,
       setAuthMode,
       signIn,
       registerAccount,
@@ -160,6 +166,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loadingMessages,
       messages,
       token,
+      searchQuery,
     ],
   );
 

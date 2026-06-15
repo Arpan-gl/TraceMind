@@ -20,3 +20,22 @@ export function formatRelativeTime(value: string | null | undefined): string {
   }
   return `${Math.floor(deltaSeconds / 86400)}d ago`;
 }
+
+export function getTimeGroup(value: string | null | undefined): "Today" | "Yesterday" | "Earlier" {
+  if (!value) return "Today";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "Today";
+  
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  
+  if (date >= today) {
+    return "Today";
+  } else if (date >= yesterday) {
+    return "Yesterday";
+  } else {
+    return "Earlier";
+  }
+}
