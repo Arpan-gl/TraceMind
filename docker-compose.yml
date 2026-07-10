@@ -25,6 +25,8 @@ services:
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
       DEFAULT_GROQ_MODEL: ${DEFAULT_GROQ_MODEL:-llama-3.1-8b-instant}
       MAX_COMPLETION_TOKENS: ${MAX_COMPLETION_TOKENS:-1024}
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
     depends_on:
       postgres:
         condition: service_healthy
@@ -32,8 +34,10 @@ services:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      chroma:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()\""]
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/v2/health').read()\""]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -135,5 +139,20 @@ services:
       prometheus:
         condition: service_started
 
+  chroma:
+    image: chromadb/chroma:0.5.3
+    ports:
+      - "8001:8000"
+    volumes:
+      - chroma_data:/chroma/chroma
+    environment:
+      - ANONYMIZED_TELEMETRY=False
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8000/api/v1/heartbeat || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   postgres_data:
+  chroma_data:

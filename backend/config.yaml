@@ -1,0 +1,73 @@
+# TraceMind v2 — Central Configuration
+# All LLM model ids live here, never in source code.
+# Override any value by setting the matching environment variable, or by
+# editing this file directly.  Where a section is labelled "free-tier",
+# it maps to the cheapest option that stays inside the free quota.
+
+llm:
+  # Primary model for reasoning-heavy agent calls (Planner, Wiki Generator,
+  # Reviewer, Writer, GraphRAG chat).  Must be available on OpenRouter.
+  default_model: "google/gemini-flash-1.5"
+
+  # Cheaper/faster model for high-volume, lower-stakes calls (query generation,
+  # ranking, compression, cleaning).  Also OpenRouter.
+  cheap_model: "meta-llama/llama-3.1-8b-instruct:free"
+
+  # OpenRouter base URL — do not change unless OpenRouter changes their API.
+  base_url: "https://openrouter.ai/api/v1"
+
+  # Timeout for a single LLM call (seconds).  One retry fires after this.
+  timeout_seconds: 30
+
+  # Maximum tokens the LLM may generate per call.
+  max_tokens: 2048
+
+stt:
+  provider: "groq"
+  # Current best Groq-hosted STT model as of build time.  Change here to
+  # upgrade without touching source code.
+  model: "whisper-large-v3"
+  timeout_seconds: 20
+
+search:
+  # Primary free-tier search engine.  Options: "duckduckgo", "tavily"
+  primary: "duckduckgo"
+  # Fallback if primary fails.
+  fallback: "duckduckgo"
+  # Max results returned per search query.
+  max_results: 10
+  timeout_seconds: 15
+
+crawl:
+  # Timeout for a single URL fetch (seconds).
+  timeout_seconds: 20
+  # Max body size to extract (bytes).  Prevents runaway memory on giant pages.
+  max_bytes: 500_000
+
+research:
+  # Number of parallel query rounds the fan-out loop runs.
+  query_rounds: 2
+  # Number of sub-questions generated per round.
+  subquestions_per_round: 4
+  # Top-k sources that get fully scraped; the rest are summarised only.
+  top_k_full_scrape: 5
+  # Max Reviewer/Writer revision rounds before accepting best-effort.
+  max_revision_rounds: 2
+
+storage:
+  # Path to the SQLite database file, relative to the backend/ directory.
+  sqlite_path: "data/tracemind_v2.db"
+  # Path where Chroma persists its vector index.
+  chroma_path: "data/chroma"
+  # Path where raw scraped documents are stored.
+  raw_docs_path: "data/raw"
+  # Chroma collection name for wiki chunks.
+  chroma_collection: "tracemind_wiki"
+  # Chroma remote server configuration (used when CHROMA_HOST is set, e.g. in Docker)
+  chroma_host: ""
+  chroma_port: 8000
+
+logging:
+  # Structured JSON logs go to this file (in addition to stdout).
+  log_file: "data/logs/tracemind_v2.jsonl"
+  level: "INFO"

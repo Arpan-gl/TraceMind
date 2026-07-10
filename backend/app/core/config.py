@@ -10,6 +10,9 @@ class Settings(BaseSettings):
     groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
     openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
     anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
+    # v2 additions — optional so existing deployments don't break
+    openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
+    tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")
     postgres_url: str = Field(alias="POSTGRES_URL")
     redis_url: str = Field(alias="REDIS_URL")
     rabbitmq_url: str = Field(alias="RABBITMQ_URL")
