@@ -22,7 +22,7 @@ HERE = Path(__file__).parent  # backend/
 REQUIRED_PACKAGES = [
     ("yaml",                    "pyyaml>=6.0"),
     ("aiosqlite",               "aiosqlite>=0.20.0"),
-    ("chromadb",                "chromadb>=0.5.0"),
+    ("chromadb",                "chromadb==0.5.3"),
     ("pytest_asyncio",          "pytest-asyncio>=0.23.0"),
     ("anyio",                   "anyio>=4.0"),
     ("openai",                  "openai>=1.30.0"),

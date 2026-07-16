@@ -33,7 +33,27 @@ class LLMWrapper:
         tokens_output = 0
 
         try:
-            if self.provider == "groq" and self.api_key:
+            if self.provider == "openrouter" and self.api_key:
+                from openai import AsyncOpenAI
+
+                client = AsyncOpenAI(
+                    api_key=self.api_key,
+                    base_url="https://openrouter.ai/api/v1",
+                )
+                stream = await client.chat.completions.create(
+                    model=self.model,
+                    messages=messages,
+                    stream=True,
+                    max_tokens=max_output_tokens,
+                )
+                async for event in stream:
+                    chunk = event.choices[0].delta.content or ""
+                    if not chunk:
+                        continue
+                    response_parts.append(chunk)
+                    tokens_output += max(1, len(chunk) // 4)
+                    yield chunk
+            elif self.provider == "groq" and self.api_key:
                 from groq import AsyncGroq
 
                 client = AsyncGroq(api_key=self.api_key)

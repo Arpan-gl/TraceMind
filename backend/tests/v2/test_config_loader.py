@@ -112,6 +112,7 @@ def test_build_parses_llm_section(tmp_config: Path, monkeypatch):
 
 def test_build_parses_stt_section(tmp_config: Path, monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("GROQ_STT_MODEL", raising=False)
     raw = _load_raw(tmp_config)
     cfg = _build_v2_config(raw)
 

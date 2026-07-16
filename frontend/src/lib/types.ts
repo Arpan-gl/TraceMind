@@ -17,3 +17,10 @@ export interface AuthResponse {
   access_token: string;
   token_type: string;
 }
+
+export interface KnowledgeDocument {
+  document_id: string;
+  filename: string;
+  characters?: number;
+  chunks_indexed?: number;
+}

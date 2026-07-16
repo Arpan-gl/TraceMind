@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import auth, chat, conversations, ingestion, metrics
 from app.core.config import get_settings
 from app.core.observability import http_request_duration_seconds, http_requests_total
+from app.v2.api import app as v2_app
 
 app = FastAPI(title="TraceMind API", version="0.1.0")
 settings = get_settings()
@@ -47,3 +48,9 @@ app.include_router(metrics.router)
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+# Keep the existing authenticated v1 surface available while exposing the v2
+# application used by the Docker image and frontend knowledge features. This
+# must be after explicit v1 routes so the root mount cannot shadow /health.
+app.mount("/", v2_app)

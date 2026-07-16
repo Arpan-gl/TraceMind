@@ -180,6 +180,9 @@ async def voice_query(
     Returns (transcript, TTSResult) so the caller can send both the text
     response (for display) and the audio (for playback).
     """
+    from app.v2.agents.chat_agent import chat
+    from app.v2.agents.intent_router import classify_intent
+    from app.v2.llm_client import chat_completion
     from app.v2.orchestrator import run_research
 
     if cfg is None:
@@ -191,26 +194,58 @@ async def voice_query(
         tts = await synthesize_speech("Sorry, I couldn't understand the audio. Please try again.")
         return "", tts
 
-    # Orchestrate
-    result = await run_research(
-        stt.transcript,
-        history=history,
-        graph_store=graph_store,
-        vector_store=vector_store,
-        cfg=cfg,
-    )
+    # Keep normal voice conversation fast. The old implementation sent every
+    # utterance through the full research pipeline, including web search and
+    # wiki/report generation. Only an explicitly research-routed utterance
+    # should pay that cost.
+    try:
+        intent = await classify_intent(stt.transcript, cfg=cfg)
+    except Exception:
+        intent = None
 
-    # Extract the text answer
-    if result.route == "chat" and result.chat_result:
-        answer_text = result.chat_result.answer
-    elif result.route == "clarification":
-        answer_text = result.clarification_question
-    elif result.route == "research" and result.report:
-        # For voice, return the executive summary (manageable length)
-        answer_text = result.report.executive_summary
+    if intent and intent.route == "deep_research":
+        result = await run_research(
+            stt.transcript,
+            history=history,
+            graph_store=graph_store,
+            vector_store=vector_store,
+            cfg=cfg,
+        )
+        if result.route == "clarification":
+            answer_text = result.clarification_question
+        elif result.route == "research" and result.report:
+            answer_text = result.report.executive_summary
+        else:
+            answer_text = "I completed the research. Please check the report."
     else:
-        answer_text = "I completed the research. Please check the report."
+        chat_result = await chat(
+            stt.transcript,
+            history=history,
+            graph_store=graph_store,
+            vector_store=vector_store,
+            cfg=cfg,
+        )
+        if chat_result.grounded and not chat_result.needs_research:
+            answer_text = chat_result.answer
+        else:
+            messages = [
+                {"role": "system", "content": "Answer the user's spoken question clearly and briefly."},
+                *history[-6:],
+                {"role": "user", "content": stt.transcript},
+            ]
+            answer_text = await chat_completion(
+                messages,
+                model=cfg.llm.default_model,
+                max_tokens=min(512, cfg.llm.max_tokens),
+                temperature=0.2,
+                cfg=cfg,
+            )
 
-    # TTS
-    tts = await synthesize_speech(answer_text)
+    # gTTS adds another network round trip; keep it opt-in so text answers are
+    # returned as soon as OpenRouter completes.
+    tts = (
+        await synthesize_speech(answer_text)
+        if os.getenv("VOICE_TTS_ENABLED", "false").lower() == "true"
+        else TTSResult(audio_bytes=None, text=answer_text)
+    )
     return stt.transcript, tts

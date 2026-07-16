@@ -84,3 +84,13 @@ Fix / decision: User must run `python setup_v2.py` from `backend/` to install de
 and execute the 45 written tests. Blocked item will be marked done once user confirms
 green. Build continues with code authoring in parallel.
 
+### 2026-07-16 — v2 integration/document flow — major (fixed)
+Issue: The Docker image served `app.v2.api`, while the frontend still depended on
+the v1 routes. The attachment button was also presentational only, and v2 startup
+constructed Chroma without initializing its collection. No existing mocked test
+caught these deployment-path failures.
+Fix / decision: Mount the v2 app after explicit v1 routes, lazily initialize v2
+storage when mounted, initialize Chroma in the v2 lifespan, and add durable local
+document ingestion for TXT/Markdown/CSV/JSON/PDF/DOCX. Uploads are saved under
+`storage.raw_docs_path`, represented by a SQLite Source node, and indexed as
+GraphRAG chunks. The frontend now uploads and displays indexed documents.

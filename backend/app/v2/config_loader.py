@@ -14,6 +14,12 @@ from pathlib import Path
 from typing import Optional
 
 import yaml
+from dotenv import load_dotenv
+
+
+# Load the repository .env for local runs. Docker Compose injects the same
+# values into the container environment, so this is harmless there.
+load_dotenv(Path(__file__).resolve().parents[3] / ".env")
 
 
 # ---------------------------------------------------------------------------
@@ -157,7 +163,7 @@ def _build_v2_config(raw: dict) -> V2Config:
         ),
         stt=STTConfig(
             provider=stt_raw.get("provider", "groq"),
-            model=stt_raw["model"],
+            model=os.getenv("GROQ_STT_MODEL") or stt_raw["model"],
             timeout_seconds=int(stt_raw.get("timeout_seconds", 20)),
         ),
         search=SearchConfig(

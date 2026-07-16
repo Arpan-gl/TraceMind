@@ -107,7 +107,8 @@ async def stream_chat(
     await session.commit()
 
     selected_model = _select_model(payload.provider, payload.model)
-    wrapper = LLMWrapper(provider=payload.provider, model=selected_model, api_key=settings.groq_api_key)
+    api_key = settings.openrouter_api_key if payload.provider == "openrouter" else settings.groq_api_key
+    wrapper = LLMWrapper(provider=payload.provider, model=selected_model, api_key=api_key)
 
     async def event_stream() -> AsyncGenerator[str, None]:
         assistant_chunks: list[str] = []

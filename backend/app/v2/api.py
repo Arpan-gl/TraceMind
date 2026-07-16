@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from app.v2.config_loader import get_v2_config
+from app.v2.document_ingestion import ingest_document, list_documents
 from app.v2.orchestrator import OrchestratorResult, run_research
 from app.v2.storage.graph_store import GraphStore
 from app.v2.storage.vector_store import VectorStore
@@ -53,6 +54,31 @@ class _AppState:
 
 
 _state = _AppState()
+_state_lock = asyncio.Lock()
+
+
+async def _ensure_state() -> None:
+    """Lazily initialise storage when this app is mounted under another app."""
+    if hasattr(_state, "graph_store") and hasattr(_state, "vector_store") and hasattr(_state, "cfg"):
+        return
+    async with _state_lock:
+        if hasattr(_state, "graph_store") and hasattr(_state, "vector_store") and hasattr(_state, "cfg"):
+            return
+        cfg = get_v2_config()
+        from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
+        from app.v2.storage.chroma_vector_store import ChromaVectorStore
+        graph_store = SQLiteGraphStore(cfg.storage.sqlite_path)
+        await graph_store.initialize()
+        vector_store = ChromaVectorStore(
+            cfg.storage.chroma_path,
+            cfg.storage.chroma_collection,
+            host=cfg.storage.chroma_host,
+            port=cfg.storage.chroma_port,
+        )
+        await vector_store.initialize()
+        _state.cfg = cfg
+        _state.graph_store = graph_store
+        _state.vector_store = vector_store
 
 
 @asynccontextmanager
@@ -75,6 +101,7 @@ async def lifespan(app: FastAPI):
         host=cfg.storage.chroma_host,
         port=cfg.storage.chroma_port,
     )
+    await vs.initialize()
     _state.vector_store = vs
 
     logger.info("TraceMind v2 API ready. sqlite=%s chroma=%s",
@@ -135,6 +162,15 @@ class HealthResponse(BaseModel):
     timestamp: str
 
 
+class DocumentResponse(BaseModel):
+    document_id: str
+    filename: str
+    characters: int | None = None
+    chunks_indexed: int | None = None
+    nodes_added: int | None = None
+    edges_added: int | None = None
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -182,6 +218,7 @@ def _orchestrator_to_response(result: OrchestratorResult) -> QueryResponse:
 
 @app.get("/v2/health", response_model=HealthResponse)
 async def health():
+    await _ensure_state()
     return HealthResponse(
         status="ok",
         version="2.0.0",
@@ -197,6 +234,8 @@ async def query(req: QueryRequest):
     """
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="query must not be empty")
+
+    await _ensure_state()
 
     try:
         result = await run_research(
@@ -235,6 +274,8 @@ async def voice(
     if not audio_bytes:
         raise HTTPException(status_code=400, detail="audio file is empty")
 
+    await _ensure_state()
+
     try:
         transcript, tts = await voice_query(
             audio_bytes,
@@ -254,6 +295,32 @@ async def voice(
         "audio_base64": audio_b64,
         "audio_format": tts.format if tts.audio_bytes else None,
     })
+
+
+@app.get("/v2/documents")
+async def documents():
+    """List durable local documents already represented in the graph."""
+    await _ensure_state()
+    return await list_documents(_state.graph_store)
+
+
+@app.post("/v2/documents", response_model=DocumentResponse)
+async def upload_document(file: UploadFile = File(...)):
+    """Persist and index a paper/document/text file in GraphRAG storage."""
+    data = await file.read()
+    if not data:
+        raise HTTPException(status_code=400, detail="document is empty")
+    await _ensure_state()
+    try:
+        return await ingest_document(
+            file.filename or "document.txt",
+            data,
+            graph_store=_state.graph_store,
+            vector_store=_state.vector_store,
+            cfg=_state.cfg,
+        )
+    except (ValueError, ImportError) as exc:
+        raise HTTPException(status_code=415, detail=str(exc)) from exc
 
 
 @app.get("/v2/report/{report_id}")

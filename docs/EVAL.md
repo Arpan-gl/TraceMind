@@ -62,6 +62,21 @@ Cost/latency (if measured):
 
 ## Build Log
 
+### 2026-07-16 — integration audit — PASS with fixes
+**Scope:** docs contract review, backend unit/integration tests, mounted API smoke
+test, frontend production build.
+
+- 229 backend tests pass, including a real SQLite document-to-graph persistence
+  test and vector indexing test with a memory VectorStore.
+- `GET /health`, `GET /v2/health`, and `GET /v2/documents` pass through the mounted
+  application smoke test.
+- Frontend `tsc -b && vite build` passes.
+- Fixed: v2 Chroma startup initialization, v1/v2 route composition, durable local
+  document ingestion, and the frontend attachment control/document list.
+- Not executed: live OpenRouter/Groq/search calls and full Docker Compose startup;
+  these require external services/API keys and are separate from deterministic
+  contract testing.
+
 ### 2026-07-08 — Step 1 (Config Loader) — WRITTEN / AWAITING TEST RUN
 **Files:** `backend/config.yaml`, `backend/app/v2/config_loader.py`, `backend/tests/v2/test_config_loader.py`
 **REVIEW.md checklist:**
@@ -245,4 +260,3 @@ Notes: CONFIDENCE_THRESHOLD=0.45 (tunable). History last 6 messages included. 1-
 - [x] Lifespan initializes/teardowns SQLiteGraphStore + ChromaVectorStore from V2Config — tested
 - [x] Tests written: 8 tests (all mocked)
 - [x] Tests executed — **225/225 PASS confirmed**
-

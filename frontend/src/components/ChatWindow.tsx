@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, useRef, type FormEvent } from "react";
-import { Copy, Check, Send, Paperclip, Sparkles, StopCircle, CornerDownLeft } from "lucide-react";
+import { Copy, Check, Send, Paperclip, Sparkles, StopCircle, Mic, Square } from "lucide-react";
 
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
@@ -7,6 +7,8 @@ import { ScrollArea } from "./ui/scroll-area";
 import { Separator } from "./ui/separator";
 import { Skeleton } from "./ui/skeleton";
 import { streamChatResponse } from "../lib/stream";
+import { listKnowledgeDocuments, submitVoiceRecording, uploadKnowledgeDocument } from "../lib/api";
+import type { KnowledgeDocument } from "../lib/types";
 import type { Message } from "../lib/types";
 import { formatRelativeTime } from "../lib/time";
 import { useAppContext } from "../state/app-context";
@@ -26,9 +28,85 @@ export function ChatWindow() {
   const [error, setError] = useState<string | null>(null);
   const [controller, setController] = useState<AbortController | null>(null);
   const [displayMessages, setDisplayMessages] = useState<Message[]>(messages);
+  const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
+  const [uploading, setUploading] = useState(false);
+  const [recording, setRecording] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+
+  useEffect(() => {
+    void listKnowledgeDocuments().then(setDocuments).catch(() => undefined);
+  }, []);
+
+  async function handleDocumentUpload(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setUploading(true);
+    setError(null);
+    try {
+      const document = await uploadKnowledgeDocument(file);
+      setDocuments((current) => [document, ...current.filter((item) => item.document_id !== document.document_id)]);
+    } catch (uploadError) {
+      setError(uploadError instanceof Error ? uploadError.message : "Document upload failed");
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  async function toggleVoiceRecording() {
+    if (recording) {
+      mediaRecorderRef.current?.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setError("Voice recording is not supported by this browser");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const recorder = new MediaRecorder(stream);
+      voiceChunksRef.current = [];
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) voiceChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        const blob = new Blob(voiceChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        mediaRecorderRef.current = null;
+        setRecording(false);
+        setUploading(true);
+        void submitVoiceRecording(blob, displayMessages)
+          .then((response) => {
+            const createdAt = new Date().toISOString();
+            setDisplayMessages((current) => [
+              ...current,
+              ...(response.transcript ? [{ id: crypto.randomUUID(), conversation_id: activeConversationId ?? "", role: "user" as const, content: response.transcript, token_count: 0, created_at: createdAt }] : []),
+              ...(response.response_text ? [{ id: crypto.randomUUID(), conversation_id: activeConversationId ?? "", role: "assistant" as const, content: response.response_text, token_count: 0, created_at: createdAt }] : []),
+            ]);
+            if (response.audio_base64) {
+              const audio = new Audio(`data:audio/${response.audio_format ?? "mpeg"};base64,${response.audio_base64}`);
+              void audio.play();
+            }
+          })
+          .catch((voiceError) => setError(voiceError instanceof Error ? voiceError.message : "Voice request failed"))
+          .finally(() => setUploading(false));
+      };
+      recorder.start();
+      setRecording(true);
+      setError(null);
+    } catch (voiceError) {
+      setError(voiceError instanceof Error ? voiceError.message : "Microphone permission was denied");
+    }
+  }
 
   useEffect(() => {
     setDisplayMessages(messages);
@@ -91,8 +169,8 @@ export function ChatWindow() {
         `${import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000"}/chat/${conversationId}/stream`,
         {
           message: userMessage.content,
-          provider: "groq",
-          model: "llama-3.1-8b-instant",
+          provider: "openrouter",
+          model: "google/gemini-2.5-flash-lite",
           session_id: crypto.randomUUID(),
         },
         (chunk) => {
@@ -193,7 +271,7 @@ export function ChatWindow() {
               <span className="h-2 w-2 rounded-full bg-brand animate-pulse" />
               AI Assistant Session
             </h2>
-            <p className="text-xs text-surface-400">Powered by Llama 3 via Groq API</p>
+            <p className="text-xs text-surface-400">Gemini 2.5 Flash Lite via OpenRouter · Groq Whisper for voice</p>
           </div>
           <div className="flex items-center gap-2">
             {isStreaming ? (
@@ -302,14 +380,26 @@ export function ChatWindow() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => fileInputRef.current?.click()}
                   className="p-1.5 rounded-lg text-surface-400 hover:text-surface-600 hover:bg-surface-100 transition-colors"
                   title="Attach file"
                 >
                   <Paperclip className="h-4 w-4" />
                 </button>
+                <input ref={fileInputRef} type="file" accept=".txt,.md,.markdown,.csv,.json,.pdf,.docx" className="hidden" onChange={handleDocumentUpload} />
+                <button
+                  type="button"
+                  onClick={() => void toggleVoiceRecording()}
+                  className={`p-1.5 rounded-lg transition-colors ${recording ? "text-red-600 bg-red-50" : "text-surface-400 hover:text-surface-600 hover:bg-surface-100"}`}
+                  title={recording ? "Stop recording" : "Record voice query"}
+                  aria-label={recording ? "Stop recording" : "Record voice query"}
+                >
+                  {recording ? <Square className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                </button>
+                {uploading ? <span className="text-[10px] text-brand">Indexing…</span> : null}
                 <div className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-brand-50 border border-brand-100 text-[10px] text-brand font-medium">
                   <Sparkles className="h-3 w-3" />
-                  <span>Groq AI Active</span>
+                  <span>OpenRouter + Groq Whisper</span>
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -345,6 +435,11 @@ export function ChatWindow() {
           <p className="text-[10px] text-center text-surface-400 mt-2">
             TraceMind can make mistakes. Verify important information.
           </p>
+          {documents.length > 0 ? (
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5" aria-label="Indexed documents">
+              {documents.map((document) => <span key={document.document_id} className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand">{document.filename}</span>)}
+            </div>
+          ) : null}
         </div>
       </div>
     </section>
