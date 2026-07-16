@@ -32,7 +32,6 @@ All LLM calls mocked. Tests cover:
 from __future__ import annotations
 
 import textwrap
-from dataclasses import dataclass
 from unittest.mock import AsyncMock, patch
 
 import pytest

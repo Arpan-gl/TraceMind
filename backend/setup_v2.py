@@ -13,7 +13,6 @@ It will:
 import subprocess
 import sys
 import importlib
-import os
 from pathlib import Path
 
 HERE = Path(__file__).parent  # backend/

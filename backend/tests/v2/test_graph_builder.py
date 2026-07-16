@@ -17,7 +17,7 @@ Tests cover:
 from __future__ import annotations
 
 import textwrap
-from unittest.mock import AsyncMock, call, patch
+from unittest.mock import AsyncMock
 
 import pytest
 import yaml

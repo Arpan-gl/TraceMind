@@ -20,7 +20,6 @@ import pytest
 import yaml
 
 from app.v2.agents.clarification_agent import (
-    ClarificationResult,
     _is_ambiguous,
     maybe_clarify,
 )

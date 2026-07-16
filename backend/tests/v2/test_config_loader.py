@@ -7,7 +7,6 @@ They use a temporary config.yaml to verify the loader works correctly.
 
 from __future__ import annotations
 
-import os
 import textwrap
 from pathlib import Path
 

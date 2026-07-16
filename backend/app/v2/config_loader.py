@@ -217,7 +217,6 @@ def get_v2_config() -> V2Config:
 # Quick smoke-test: python -m app.v2.config_loader
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    import json
 
     cfg = get_v2_config()
     print("✓ Config loaded successfully")

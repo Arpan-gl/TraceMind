@@ -15,8 +15,7 @@ Tests cover:
 from __future__ import annotations
 
 import textwrap
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
-import xml.etree.ElementTree as ET
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import yaml

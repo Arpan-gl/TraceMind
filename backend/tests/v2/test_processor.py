@@ -34,18 +34,11 @@ import yaml
 
 from app.v2.agents.compressor import CompressedSource
 from app.v2.agents.processor import (
-    MAX_CHUNK_WORDS,
-    OVERLAP_WORDS,
-    VALID_ENTITY_TYPES,
-    VALID_RELATION_TYPES,
-    ExtractedEntity,
-    ExtractedRelation,
     ProcessedChunk,
     _chunk_id,
     _chunk_text,
     process_sources,
 )
-from app.v2.agents.ranker import ScoredResult
 from app.v2.config_loader import _build_v2_config, get_v2_config
 from app.v2.sources.source_adapter import SourceResult
 

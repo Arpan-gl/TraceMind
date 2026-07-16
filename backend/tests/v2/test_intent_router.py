@@ -20,8 +20,6 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app.v2.agents.intent_router import (
-    IntentResult,
-    Route,
     _keyword_route,
     classify_intent,
 )

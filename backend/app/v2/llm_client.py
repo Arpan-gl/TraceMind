@@ -15,10 +15,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time
 from typing import Any, Optional
 
-import httpx
 from openai import AsyncOpenAI, APITimeoutError, APIConnectionError, RateLimitError
 
 from app.v2.config_loader import V2Config, get_v2_config

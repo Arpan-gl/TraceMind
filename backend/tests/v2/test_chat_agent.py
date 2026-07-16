@@ -18,10 +18,10 @@ Tests cover:
 from __future__ import annotations
 
 import textwrap
-from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+import yaml as _yaml
 
 from app.v2.agents.chat_agent import (
     CONFIDENCE_THRESHOLD,
@@ -69,9 +69,6 @@ MINIMAL_YAML = textwrap.dedent("""\
       log_file: data/logs/test.jsonl
       level: DEBUG
 """)
-
-import yaml as _yaml
-
 
 @pytest.fixture(autouse=True)
 def _clear_cache():

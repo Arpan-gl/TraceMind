@@ -24,8 +24,6 @@ from typing import Any, Optional
 import aiosqlite
 
 from app.v2.storage.graph_store import (
-    EDGE_TYPES,
-    NODE_TYPES,
     Edge,
     GraphSearchResult,
     GraphStore,

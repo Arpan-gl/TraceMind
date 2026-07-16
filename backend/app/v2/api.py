@@ -17,16 +17,14 @@ Both initialised from V2Config at startup (lifespan dependency).
 from __future__ import annotations
 
 import asyncio
-import io
 import logging
-import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.v2.config_loader import get_v2_config
@@ -34,7 +32,7 @@ from app.v2.document_ingestion import ingest_document, list_documents
 from app.v2.orchestrator import OrchestratorResult, run_research
 from app.v2.storage.graph_store import GraphStore
 from app.v2.storage.vector_store import VectorStore
-from app.v2.voice_pipeline import synthesize_speech, transcribe_audio, voice_query
+from app.v2.voice_pipeline import voice_query
 
 logger = logging.getLogger(__name__)
 
@@ -263,7 +261,8 @@ async def voice(
       - response_text: the answer / clarification
       - audio (optional): TTS mp3 bytes as Base64 if available
     """
-    import json, base64
+    import json
+    import base64
 
     try:
         history = json.loads(history_json)

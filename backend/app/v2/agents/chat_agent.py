@@ -141,7 +141,6 @@ async def chat(
     # -----------------------------------------------------------------------
     extra_context_labels: list[str] = []
     if grounded and hits:
-        top_doc_id = hits[0].doc_id
         node_id = hits[0].metadata.get("node_id", "")
         if node_id:
             try:
