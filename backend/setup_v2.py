@@ -10,9 +10,9 @@ It will:
 3. Print a pass/fail summary.
 """
 
+import importlib
 import subprocess
 import sys
-import importlib
 from pathlib import Path
 
 HERE = Path(__file__).parent  # backend/

@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import Enum, ForeignKey, Integer, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, GUID, TimestampMixin
+from app.models.base import GUID, Base, TimestampMixin
 from app.models.enums import MessageRole
 
 

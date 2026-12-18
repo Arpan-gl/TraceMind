@@ -6,7 +6,11 @@ from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from app.core.observability import inference_latency_seconds, inference_requests_total, inference_tokens_total
+from app.core.observability import (
+    inference_latency_seconds,
+    inference_requests_total,
+    inference_tokens_total,
+)
 from app.sdk.pii_redactor import redact
 from app.sdk.telemetry import publish_telemetry
 

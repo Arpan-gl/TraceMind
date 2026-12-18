@@ -16,7 +16,6 @@ from typing import Optional
 import yaml
 from dotenv import load_dotenv
 
-
 # Load the repository .env for local runs. Docker Compose injects the same
 # values into the container environment, so this is harmless there.
 load_dotenv(Path(__file__).resolve().parents[3] / ".env")

@@ -19,10 +19,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi.testclient import TestClient
 
-from app.v2.api import app, _state, _report_cache
-from app.v2.orchestrator import OrchestratorResult
 from app.v2.agents.chat_agent import ChatResult
 from app.v2.agents.report_service import ResearchReport
+from app.v2.api import _report_cache, _state, app
+from app.v2.orchestrator import OrchestratorResult
 from app.v2.voice_pipeline import TTSResult
 
 

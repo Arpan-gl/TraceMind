@@ -20,7 +20,6 @@ from app.v2.config_loader import (
     get_v2_config,
 )
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
@@ -206,8 +205,9 @@ def test_no_model_id_hardcoded_in_source():
     Regression guard: no literal model ID strings should appear in
     config_loader.py itself — all values come from the YAML.
     """
-    import app.v2.config_loader as module
     import inspect
+
+    import app.v2.config_loader as module
 
     source = inspect.getsource(module)
     # These would be hardcoded model ids if present — they must not appear

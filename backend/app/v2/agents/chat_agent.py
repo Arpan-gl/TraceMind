@@ -31,7 +31,7 @@ from app.v2.learning.oapl_scorer import (
 from app.v2.llm_client import chat_completion
 from app.v2.retrieval.rerank_and_gate import RerankedCandidate
 from app.v2.storage.graph_store import GraphStore
-from app.v2.storage.vector_store import VectorStore, VectorSearchResult
+from app.v2.storage.vector_store import VectorSearchResult, VectorStore
 
 logger = logging.getLogger(__name__)
 

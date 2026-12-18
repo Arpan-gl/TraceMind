@@ -245,6 +245,7 @@ async def test_confidence_always_clamped_0_to_1(tmp_cfg):
 def test_no_model_id_hardcoded_in_intent_router():
     """Regression guard: no literal model ID string in intent_router.py."""
     import inspect
+
     import app.v2.agents.intent_router as module
 
     source = inspect.getsource(module)

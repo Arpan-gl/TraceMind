@@ -18,7 +18,7 @@ import asyncio
 import logging
 import xml.etree.ElementTree as ET
 from typing import Optional
-from urllib.parse import urlencode, quote_plus
+from urllib.parse import quote_plus, urlencode
 
 import httpx
 

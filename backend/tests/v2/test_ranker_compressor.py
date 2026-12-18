@@ -23,19 +23,19 @@ All LLM calls mocked. Tests cover:
 from __future__ import annotations
 
 import textwrap
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
 import pytest
 import yaml
 
+from app.v2.agents.compressor import CompressedSource, compress_sources
 from app.v2.agents.ranker import (
     RankerResult,
     ScoredResult,
     _recency_score,
     rank_sources,
 )
-from app.v2.agents.compressor import CompressedSource, compress_sources
 from app.v2.config_loader import _build_v2_config, get_v2_config
 from app.v2.sources.source_adapter import SourceResult
 

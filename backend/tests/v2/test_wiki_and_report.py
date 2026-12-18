@@ -38,16 +38,16 @@ import pytest
 import yaml
 
 from app.v2.agents.processor import ProcessedChunk
+from app.v2.agents.report_service import (
+    ResearchReport,
+    generate_report,
+)
 from app.v2.agents.research_planner import ResearchPlan
 from app.v2.agents.reviewer_writer import (
     ReviewIssue,
     ReviewResult,
-    revise_wiki,
     review_wiki,
-)
-from app.v2.agents.report_service import (
-    ResearchReport,
-    generate_report,
+    revise_wiki,
 )
 from app.v2.agents.wiki_generator import WikiDraft, WikiSection, generate_wiki
 from app.v2.config_loader import _build_v2_config, get_v2_config

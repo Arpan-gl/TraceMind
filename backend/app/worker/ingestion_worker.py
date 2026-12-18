@@ -6,8 +6,8 @@ import random
 import time
 
 import aio_pika
-from pydantic import ValidationError
 from prometheus_client import start_http_server
+from pydantic import ValidationError
 
 from app.core.config import get_settings
 from app.core.db import async_session_factory

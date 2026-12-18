@@ -47,7 +47,10 @@ from app.v2.indexing.representation_program import (
     RepresentationProgram,
     load_active_representation_program,
 )
-from app.v2.learning.oapl_scorer import calibrate_rrf_weights, compute_groundedness_reward
+from app.v2.learning.oapl_scorer import (
+    calibrate_rrf_weights,
+    compute_groundedness_reward,
+)
 from app.v2.learning.trajectory_store import SQLiteTrajectoryStore, TrajectoryRecord
 from app.v2.memory.study_memory import StudyMemoryIngestor
 from app.v2.retrieval.hybrid_pipeline import run_hybrid_retrieval

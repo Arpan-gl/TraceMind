@@ -20,8 +20,8 @@ import pytest
 import yaml
 
 from app.v2.agents.research_planner import (
-    ResearchPlan,
     VALID_ADAPTERS,
+    ResearchPlan,
     _fallback_plan,
     _validate_adapters,
     plan_research,

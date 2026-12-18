@@ -3,7 +3,11 @@ from pathlib import Path
 import pytest
 
 from app.v2.config_loader import _build_v2_config
-from app.v2.document_ingestion import extract_document_text, ingest_document, list_documents
+from app.v2.document_ingestion import (
+    extract_document_text,
+    ingest_document,
+    list_documents,
+)
 from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
 from app.v2.storage.vector_store import VectorStore
 

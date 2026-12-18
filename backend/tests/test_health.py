@@ -2,7 +2,6 @@ import os
 
 from fastapi.testclient import TestClient
 
-
 os.environ.setdefault("POSTGRES_URL", "postgresql+asyncpg://user:pass@localhost:5432/tracemind_test")
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/0")
 os.environ.setdefault("RABBITMQ_URL", "amqp://guest:guest@localhost:5672/")

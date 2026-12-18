@@ -3,7 +3,7 @@ import uuid
 from sqlalchemy import Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.models.base import Base, GUID, TimestampMixin
+from app.models.base import GUID, Base, TimestampMixin
 
 
 class InferenceLog(Base, TimestampMixin):

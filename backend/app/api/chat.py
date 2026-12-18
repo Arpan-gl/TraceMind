@@ -9,7 +9,13 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import get_daily_quota, get_recent_messages, get_summary, increment_daily_quota, set_recent_messages
+from app.core.cache import (
+    get_daily_quota,
+    get_recent_messages,
+    get_summary,
+    increment_daily_quota,
+    set_recent_messages,
+)
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.dependencies import get_current_user_id_dep

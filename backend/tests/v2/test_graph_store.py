@@ -16,7 +16,6 @@ import pytest_asyncio
 from app.v2.storage.graph_store import Edge, Node
 from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
 
-
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------

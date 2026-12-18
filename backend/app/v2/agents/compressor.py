@@ -17,9 +17,9 @@ import logging
 from dataclasses import dataclass
 from typing import Optional
 
+from app.v2.agents.ranker import ScoredResult
 from app.v2.config_loader import V2Config, get_v2_config
 from app.v2.llm_client import chat_completion
-from app.v2.agents.ranker import ScoredResult
 
 logger = logging.getLogger(__name__)
 

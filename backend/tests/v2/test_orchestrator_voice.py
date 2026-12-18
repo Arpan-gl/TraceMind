@@ -30,11 +30,11 @@ import yaml
 from app.v2.agents.chat_agent import ChatResult
 from app.v2.agents.clarification_agent import ClarificationResult
 from app.v2.agents.intent_router import IntentResult
+from app.v2.agents.ranker import RankerResult, ScoredResult
 from app.v2.agents.report_service import ResearchReport
 from app.v2.agents.research_planner import ResearchPlan
 from app.v2.agents.reviewer_writer import ReviewResult
 from app.v2.agents.wiki_generator import WikiDraft, WikiSection
-from app.v2.agents.ranker import RankerResult, ScoredResult
 from app.v2.config_loader import _build_v2_config, get_v2_config
 from app.v2.orchestrator import run_research
 from app.v2.sources.source_adapter import SourceResult

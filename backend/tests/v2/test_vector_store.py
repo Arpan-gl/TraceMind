@@ -13,9 +13,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from app.v2.storage.vector_store import VectorDocument, VectorStore
 from app.v2.storage.chroma_vector_store import ChromaVectorStore
-
+from app.v2.storage.vector_store import VectorDocument, VectorStore
 
 # ---------------------------------------------------------------------------
 # Fixtures

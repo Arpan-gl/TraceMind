@@ -4,8 +4,8 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.dependencies import get_current_user_id_dep
 from app.core.db import get_db
+from app.core.dependencies import get_current_user_id_dep
 from app.models.conversation import Conversation
 from app.models.message import Message
 from app.schemas import ConversationCreate, ConversationRead, MessageRead

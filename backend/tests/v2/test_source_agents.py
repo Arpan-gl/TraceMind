@@ -21,10 +21,10 @@ import pytest
 import yaml
 
 from app.v2.config_loader import _build_v2_config, get_v2_config
-from app.v2.sources.source_adapter import SourceAdapter, SourceResult
-from app.v2.sources.web_agent import WebAgent
 from app.v2.sources.github_agent import GitHubAgent
 from app.v2.sources.paper_agent import PaperAgent, _parse_arxiv_feed
+from app.v2.sources.source_adapter import SourceAdapter, SourceResult
+from app.v2.sources.web_agent import WebAgent
 
 MINIMAL_YAML = textwrap.dedent("""\
     llm:

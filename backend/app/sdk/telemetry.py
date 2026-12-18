@@ -3,7 +3,7 @@ from collections.abc import Mapping
 
 import aio_pika
 
-from app.core.rabbitmq import rabbitmq_url, inference_queue_name
+from app.core.rabbitmq import inference_queue_name, rabbitmq_url
 
 
 async def publish_telemetry(payload: Mapping[str, object]) -> None:

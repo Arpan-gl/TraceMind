@@ -29,7 +29,11 @@ from pydantic import BaseModel
 
 from app.v2.config_loader import get_v2_config
 from app.v2.document_ingestion import ingest_document, list_documents
-from app.v2.indexing.autoindex_optimizer import CorpusDocument, ValidationExample, run_autoindex_loop
+from app.v2.indexing.autoindex_optimizer import (
+    CorpusDocument,
+    ValidationExample,
+    run_autoindex_loop,
+)
 from app.v2.indexing.representation_program import load_active_representation_program
 from app.v2.learning.trajectory_store import SQLiteTrajectoryStore
 from app.v2.memory.study_memory import StudyMemoryIngestor
@@ -72,6 +76,7 @@ def _extract_optional_user_id(authorization: Optional[str]) -> str:
         return ""
     try:
         from jose import jwt
+
         from app.core.config import get_settings
 
         settings = get_settings()
@@ -92,7 +97,9 @@ async def _persist_chat_pair(
         return
     try:
         from uuid import UUID
+
         from sqlalchemy import select
+
         from app.core.db import async_session_factory
         from app.models.conversation import Conversation
         from app.models.enums import MessageRole
@@ -135,8 +142,8 @@ async def _ensure_state() -> None:
         if hasattr(_state, "graph_store") and hasattr(_state, "vector_store") and hasattr(_state, "cfg"):
             return
         cfg = get_v2_config()
-        from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
         from app.v2.storage.chroma_vector_store import ChromaVectorStore
+        from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
         graph_store = SQLiteGraphStore(cfg.storage.sqlite_path)
         await graph_store.initialize()
         vector_store = ChromaVectorStore(
@@ -166,8 +173,8 @@ async def lifespan(app: FastAPI):
     _state.cfg = cfg
 
     # Lazy import to avoid circular imports at module load
-    from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
     from app.v2.storage.chroma_vector_store import ChromaVectorStore
+    from app.v2.storage.sqlite_graph_store import SQLiteGraphStore
 
     gs = SQLiteGraphStore(cfg.storage.sqlite_path)
     await gs.initialize()
@@ -409,8 +416,8 @@ async def voice(
       - response_text: the answer / clarification
       - audio (optional): TTS mp3 bytes as Base64 if available
     """
-    import json
     import base64
+    import json
 
     try:
         history = json.loads(history_json)
