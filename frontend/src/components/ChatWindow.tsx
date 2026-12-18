@@ -1,15 +1,20 @@
-import { memo, useEffect, useMemo, useState, useRef } from "react";
-import { Copy, Check, Send, Paperclip, Sparkles, StopCircle, Mic, Square } from "lucide-react";
+import { memo, useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { Copy, Check, Send, Paperclip, Sparkles, StopCircle, Mic, Square, Network, ThumbsUp, ThumbsDown } from "lucide-react";
 
 import { Button } from "./ui/button";
 import { Badge } from "./ui/badge";
 import { ScrollArea } from "./ui/scroll-area";
-import { Separator } from "./ui/separator";
 import { Skeleton } from "./ui/skeleton";
 import { streamChatResponse } from "../lib/stream";
-import { listKnowledgeDocuments, submitVoiceRecording, uploadKnowledgeDocument } from "../lib/api";
-import type { KnowledgeDocument } from "../lib/types";
-import type { Message } from "../lib/types";
+import {
+  listKnowledgeDocuments,
+  listStudiedTopics,
+  queryStudyGraph,
+  submitTrajectoryFeedback,
+  submitVoiceRecording,
+  uploadKnowledgeDocument,
+} from "../lib/api";
+import type { KnowledgeDocument, Message, StudiedTopic } from "../lib/types";
 import { formatRelativeTime } from "../lib/time";
 import { useAppContext } from "../state/app-context";
 
@@ -20,7 +25,13 @@ const SUGGESTIONS = [
   { title: "Brainstorm Ideas", prompt: "Give me 5 creative ideas for a marketing campaign of a new SaaS." }
 ];
 
-const MessageBubble = memo(function MessageBubble({ message }: { message: Message }) {
+const MessageBubble = memo(function MessageBubble({
+  message,
+  onFeedback,
+}: {
+  message: Message;
+  onFeedback?: (messageId: string, trajectoryId: string, value: -1 | 1) => void;
+}) {
   const [copied, setCopied] = useState(false);
   const isUser = message.role === "user";
 
@@ -34,6 +45,8 @@ const MessageBubble = memo(function MessageBubble({ message }: { message: Messag
     }
   };
 
+  const meta = message.meta;
+
   return (
     <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} mb-6 animate-fade-in`}>
       <div
@@ -43,7 +56,35 @@ const MessageBubble = memo(function MessageBubble({ message }: { message: Messag
             : "bg-surface-100 text-surface-800 rounded-bl-none border border-surface-200"
         }`}
       >
+        {!isUser && meta?.route ? (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[10px]">
+            <span className="rounded-md bg-brand-50 border border-brand-100 px-1.5 py-0.5 font-semibold text-brand">
+              {meta.route === "research" ? "Deep Research (KARL)" : meta.route === "clarification" ? "Clarification" : "Study Graph"}
+            </span>
+            {meta.studied_topic ? (
+              <span className="rounded-md bg-white border border-surface-200 px-1.5 py-0.5 text-surface-600">
+                Topic: {meta.studied_topic}
+              </span>
+            ) : null}
+            {meta.evidence_channels ? (
+              <span className="text-surface-400">
+                V:{meta.evidence_channels.vector ?? 0} · G:{meta.evidence_channels.graph ?? 0} · B:{meta.evidence_channels.bm25 ?? 0}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+
         <p className="whitespace-pre-wrap">{message.content}</p>
+
+        {!isUser && meta?.sources_used && meta.sources_used.length > 0 ? (
+          <div className="mt-2.5 flex flex-wrap gap-1 border-t border-surface-200/70 pt-2">
+            {meta.sources_used.slice(0, 5).map((src, idx) => (
+              <span key={idx} className="rounded bg-white px-1.5 py-0.5 text-[10px] text-surface-500 border border-surface-200">
+                {src}
+              </span>
+            ))}
+          </div>
+        ) : null}
 
         {!isUser && message.content && (
           <button
@@ -56,9 +97,33 @@ const MessageBubble = memo(function MessageBubble({ message }: { message: Messag
           </button>
         )}
       </div>
-      <span className="text-[10px] text-surface-400 mt-1 px-1">
-        {formatRelativeTime(message.created_at)}
-      </span>
+      <div className="mt-1 flex items-center gap-2 px-1">
+        <span className="text-[10px] text-surface-400">
+          {formatRelativeTime(message.created_at)}
+        </span>
+        {!isUser && meta?.trajectory_id && onFeedback ? (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => onFeedback(message.id, meta.trajectory_id!, 1)}
+              className={`rounded p-0.5 transition-colors ${meta.feedback === 1 ? "text-green-600 bg-green-50" : "text-surface-400 hover:text-green-600"}`}
+              title="Helpful grounded answer (OAPL +1)"
+              aria-label="Thumbs up"
+            >
+              <ThumbsUp className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => onFeedback(message.id, meta.trajectory_id!, -1)}
+              className={`rounded p-0.5 transition-colors ${meta.feedback === -1 ? "text-red-600 bg-red-50" : "text-surface-400 hover:text-red-600"}`}
+              title="Needs improvement (OAPL -1)"
+              aria-label="Thumbs down"
+            >
+              <ThumbsDown className="h-3 w-3" />
+            </button>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 });
@@ -72,6 +137,8 @@ export function ChatWindow() {
   const [controller, setController] = useState<AbortController | null>(null);
   const [displayMessages, setDisplayMessages] = useState<Message[]>(messages);
   const [documents, setDocuments] = useState<KnowledgeDocument[]>([]);
+  const [studiedTopics, setStudiedTopics] = useState<StudiedTopic[]>([]);
+  const [chatMode, setChatMode] = useState<"study" | "stream">("study");
   const [uploading, setUploading] = useState(false);
   const [recording, setRecording] = useState(false);
 
@@ -82,9 +149,14 @@ export function ChatWindow() {
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
 
-  useEffect(() => {
+  const refreshKnowledgeState = useCallback(() => {
     void listKnowledgeDocuments().then(setDocuments).catch(() => undefined);
+    void listStudiedTopics().then(setStudiedTopics).catch(() => undefined);
   }, []);
+
+  useEffect(() => {
+    refreshKnowledgeState();
+  }, [refreshKnowledgeState]);
 
   async function handleDocumentUpload(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -95,6 +167,7 @@ export function ChatWindow() {
     try {
       const document = await uploadKnowledgeDocument(file);
       setDocuments((current) => [document, ...current.filter((item) => item.document_id !== document.document_id)]);
+      refreshKnowledgeState();
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "Document upload failed");
     } finally {
@@ -208,31 +281,61 @@ export function ChatWindow() {
     let assistantText = "";
 
     try {
-      await streamChatResponse(
-        `${import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000"}/chat/${conversationId}/stream`,
-        {
-          message: userMessage.content,
-          provider: "openrouter",
-          model: "google/gemini-2.5-flash-lite",
-          session_id: crypto.randomUUID(),
-        },
-        (chunk) => {
-          assistantText += chunk;
-          setStreamText((current) => current + chunk);
-        },
-        abortController.signal,
-      );
-      setDisplayMessages((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          conversation_id: conversationId,
-          role: "assistant" as const,
-          content: assistantText,
-          token_count: Math.max(1, Math.ceil(assistantText.length / 4)),
-          created_at: new Date().toISOString(),
-        },
-      ]);
+      if (chatMode === "study") {
+        const v2Resp = await queryStudyGraph(userMessage.content, displayMessages, conversationId);
+        const resolvedText =
+          v2Resp.answer ||
+          v2Resp.markdown ||
+          v2Resp.executive_summary ||
+          v2Resp.question ||
+          "No response generated.";
+        setDisplayMessages((current) => [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            conversation_id: conversationId,
+            role: "assistant" as const,
+            content: resolvedText,
+            token_count: Math.max(1, Math.ceil(resolvedText.length / 4)),
+            created_at: new Date().toISOString(),
+            meta: {
+              route: v2Resp.route,
+              studied_topic: v2Resp.studied_topic,
+              sources_used: v2Resp.sources_used,
+              trajectory_id: v2Resp.trajectory_id,
+              evidence_channels: v2Resp.evidence_channels,
+            },
+          },
+        ]);
+        refreshKnowledgeState();
+      } else {
+        await streamChatResponse(
+          `${import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000"}/chat/${conversationId}/stream`,
+          {
+            message: userMessage.content,
+            provider: "openrouter",
+            model: "google/gemini-2.5-flash-lite",
+            session_id: crypto.randomUUID(),
+          },
+          (chunk) => {
+            assistantText += chunk;
+            setStreamText((current) => current + chunk);
+          },
+          abortController.signal,
+        );
+        setDisplayMessages((current) => [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            conversation_id: conversationId,
+            role: "assistant" as const,
+            content: assistantText,
+            token_count: Math.max(1, Math.ceil(assistantText.length / 4)),
+            created_at: new Date().toISOString(),
+          },
+        ]);
+        setTimeout(() => refreshKnowledgeState(), 1200);
+      }
     } catch (sendError) {
       if (!(sendError instanceof DOMException && sendError.name === "AbortError")) {
         setError(sendError instanceof Error ? sendError.message : "Chat stream failed");
@@ -257,6 +360,20 @@ export function ChatWindow() {
     }
   }
 
+  const handleFeedback = useCallback(
+    (messageId: string, trajectoryId: string, value: -1 | 1) => {
+      setDisplayMessages((current) =>
+        current.map((msg) =>
+          msg.id === messageId
+            ? { ...msg, meta: { ...msg.meta, feedback: value } }
+            : msg,
+        ),
+      );
+      void submitTrajectoryFeedback(trajectoryId, value).catch(() => undefined);
+    },
+    [],
+  );
+
   const visibleMessages = useMemo(
     () => (isStreaming && streamText ? [...displayMessages, { id: "streaming", conversation_id: activeConversationId ?? "", role: "assistant" as const, content: streamText, token_count: 0, created_at: "" }] : displayMessages),
     [activeConversationId, displayMessages, isStreaming, streamText],
@@ -272,12 +389,41 @@ export function ChatWindow() {
               <span className="h-2 w-2 rounded-full bg-brand animate-pulse" />
               AI Assistant Session
             </h2>
-            <p className="text-xs text-surface-400">Gemini 2.5 Flash Lite via OpenRouter · Groq Whisper for voice</p>
+            <p className="text-xs text-surface-400">
+              {chatMode === "study"
+                ? "Hybrid Study Graph (Vector + Graph + BM25 · KARL + OAPL)"
+                : "Fast SSE Stream + Background Study Sync"}
+            </p>
           </div>
           <div className="flex items-center gap-2">
+            <div className="flex items-center rounded-lg border border-surface-200 bg-surface-50 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setChatMode("study")}
+                className={`flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  chatMode === "study"
+                    ? "bg-white text-brand shadow-sm"
+                    : "text-surface-500 hover:text-surface-800"
+                }`}
+              >
+                <Network className="h-3.5 w-3.5" />
+                Study Graph
+              </button>
+              <button
+                type="button"
+                onClick={() => setChatMode("stream")}
+                className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                  chatMode === "stream"
+                    ? "bg-white text-brand shadow-sm"
+                    : "text-surface-500 hover:text-surface-800"
+                }`}
+              >
+                Fast Stream
+              </button>
+            </div>
             {isStreaming ? (
               <Badge variant="success" className="animate-pulse font-semibold px-2 py-0.5">
-                Streaming
+                {chatMode === "study" ? "Retrieving" : "Streaming"}
               </Badge>
             ) : null}
             {isStreaming ? (
@@ -343,7 +489,7 @@ export function ChatWindow() {
               /* Message Bubbles Container */
               <div className="flex-1">
                 {visibleMessages.map((message) => (
-                  <MessageBubble key={message.id} message={message} />
+                  <MessageBubble key={message.id} message={message} onFeedback={handleFeedback} />
                 ))}
                 {isStreaming && !streamText && (
                   <div className="flex flex-col items-start mb-6 animate-fade-in">
@@ -437,9 +583,24 @@ export function ChatWindow() {
           <p className="text-[10px] text-center text-surface-400 mt-2">
             TraceMind can make mistakes. Verify important information.
           </p>
-          {documents.length > 0 ? (
-            <div className="mt-2 flex flex-wrap justify-center gap-1.5" aria-label="Indexed documents">
-              {documents.map((document) => <span key={document.document_id} className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand">{document.filename}</span>)}
+          {documents.length > 0 || studiedTopics.length > 0 ? (
+            <div className="mt-2 flex flex-wrap justify-center gap-1.5" aria-label="Study graph memory">
+              {studiedTopics.slice(0, 6).map((item) => (
+                <button
+                  key={item.node_id}
+                  type="button"
+                  onClick={() => void sendMessage(`What did I study about ${item.topic}?`)}
+                  className="rounded-full bg-surface-100 hover:bg-brand-50 border border-surface-200 px-2.5 py-0.5 text-[10px] text-surface-700 hover:text-brand transition-colors"
+                  title={item.summary || `Query studied topic: ${item.topic}`}
+                >
+                  Studied: {item.topic}
+                </button>
+              ))}
+              {documents.map((document) => (
+                <span key={document.document_id} className="rounded-full bg-brand-50 px-2 py-0.5 text-[10px] text-brand">
+                  Doc: {document.filename}
+                </span>
+              ))}
             </div>
           ) : null}
         </div>

@@ -1,6 +1,13 @@
 import axios from "axios";
 import { clearToken, getToken } from "./auth";
-import type { AuthResponse, Conversation, KnowledgeDocument, Message } from "./types";
+import type {
+  AuthResponse,
+  Conversation,
+  KnowledgeDocument,
+  Message,
+  StudiedTopic,
+  V2QueryResponse,
+} from "./types";
 
 export const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000",
@@ -89,4 +96,34 @@ export async function submitVoiceRecording(blob: Blob, history: Message[]): Prom
   form.append("history_json", JSON.stringify(history.map(({ role, content }) => ({ role, content }))));
   const { data } = await api.post<VoiceResponse>("/v2/voice", form);
   return data;
+}
+
+export async function queryStudyGraph(
+  query: string,
+  history: Message[],
+  conversationId?: string,
+): Promise<V2QueryResponse> {
+  try {
+    const { data } = await api.post<V2QueryResponse>("/v2/query", {
+      query,
+      history: history.slice(-6).map(({ role, content }) => ({ role, content })),
+      conversation_id: conversationId ?? null,
+      persist_messages: Boolean(conversationId),
+    });
+    return data;
+  } catch (error) {
+    throwApiError(error);
+  }
+}
+
+export async function listStudiedTopics(): Promise<StudiedTopic[]> {
+  const { data } = await api.get<StudiedTopic[]>("/v2/graph/topics");
+  return data;
+}
+
+export async function submitTrajectoryFeedback(
+  trajectoryId: string,
+  feedback: -1 | 0 | 1,
+): Promise<void> {
+  await api.post("/v2/feedback", { trajectory_id: trajectoryId, feedback });
 }
