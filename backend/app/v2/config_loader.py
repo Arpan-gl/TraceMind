@@ -145,6 +145,11 @@ def _find_config_yaml() -> Path:
             return p
         raise FileNotFoundError(f"V2_CONFIG_PATH points to non-existent file: {env_path}")
 
+    # Working directory (e.g. /app/config.yaml when package is installed in site-packages)
+    cwd_yaml = Path.cwd() / "config.yaml"
+    if cwd_yaml.is_file():
+        return cwd_yaml
+
     # Walk up from this file's directory looking for config.yaml
     here = Path(__file__).resolve().parent
     for candidate in [here, *here.parents]:

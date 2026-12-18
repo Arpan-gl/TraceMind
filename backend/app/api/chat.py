@@ -1,3 +1,5 @@
+import asyncio
+import logging
 from collections.abc import AsyncGenerator
 from datetime import date
 from uuid import UUID
@@ -18,7 +20,9 @@ from app.models.token_usage import TokenUsage
 from app.schemas import ChatStreamRequest
 from app.sdk.llm_wrapper import LLMWrapper
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/chat", tags=["chat"])
+_background_study_tasks: set[asyncio.Task] = set()
 
 DEPRECATED_GROQ_MODELS = {
     "llama-3-8b-8192",
@@ -61,6 +65,60 @@ async def _persist_daily_usage(session: AsyncSession, user_id: UUID, tokens: int
     await session.commit()
 
 
+async def _get_study_context(query: str, user_id: UUID) -> str:
+    """Pull matching studied-topic evidence across prior chats/docs via v2 hybrid retrieval."""
+    try:
+        from app.v2.agents.chat_agent import build_evidence_context
+        from app.v2.api import _ensure_state, _state
+        from app.v2.retrieval.hybrid_pipeline import run_hybrid_retrieval
+
+        await asyncio.wait_for(_ensure_state(), timeout=2.5)
+        res = await asyncio.wait_for(
+            run_hybrid_retrieval(
+                query,
+                vector_store=_state.vector_store,
+                graph_store=_state.graph_store,
+                keyword_store=getattr(_state, "keyword_store", None),
+                user_id=str(user_id),
+                cfg=_state.cfg,
+            ),
+            timeout=4.0,
+        )
+        if not res.selected_evidence:
+            return ""
+        ctx, _ = build_evidence_context(res.selected_evidence[:4], max_chars=2400)
+        return ctx
+    except Exception as exc:
+        logger.debug("Study context lookup skipped: %s", exc)
+        return ""
+
+
+async def _sync_study_turn(
+    user_query: str,
+    assistant_answer: str,
+    user_id: UUID,
+    conversation_id: UUID,
+) -> None:
+    """Persist completed v1 chat turn into the cross-chat v2 study graph + BM25 + Vector."""
+    try:
+        from app.v2.api import _ensure_state, _state
+        from app.v2.memory.study_memory import StudyMemoryIngestor
+
+        await _ensure_state()
+        await StudyMemoryIngestor.ingest_study_turn(
+            user_query=user_query,
+            assistant_answer=assistant_answer,
+            graph_store=_state.graph_store,
+            vector_store=_state.vector_store,
+            keyword_store=getattr(_state, "keyword_store", None),
+            user_id=str(user_id),
+            conversation_id=str(conversation_id),
+            cfg=_state.cfg,
+        )
+    except Exception as exc:
+        logger.debug("Background study sync skipped: %s", exc)
+
+
 @router.post("/{conversation_id}/stream")
 async def stream_chat(
     conversation_id: UUID,
@@ -80,7 +138,16 @@ async def stream_chat(
 
     recent_messages = await get_recent_messages(conversation_id)
     summary = await get_summary(conversation_id)
+    study_context = await _get_study_context(payload.message, user_id)
     prompt_messages: list[dict[str, str]] = []
+    if study_context:
+        prompt_messages.append({
+            "role": "system",
+            "content": (
+                "Relevant knowledge from the user's persistent study graph & prior sessions:\n"
+                f"{study_context}"
+            ),
+        })
     if summary:
         prompt_messages.append({"role": "system", "content": summary})
     prompt_messages.extend(recent_messages)
@@ -107,8 +174,12 @@ async def stream_chat(
     await session.commit()
 
     selected_model = _select_model(payload.provider, payload.model)
-    api_key = settings.openrouter_api_key if payload.provider == "openrouter" else settings.groq_api_key
-    wrapper = LLMWrapper(provider=payload.provider, model=selected_model, api_key=api_key)
+    selected_provider = payload.provider
+    if selected_provider == "openrouter" and not settings.openrouter_api_key and settings.groq_api_key:
+        selected_provider = "groq"
+        selected_model = settings.default_groq_model
+    api_key = settings.openrouter_api_key if selected_provider == "openrouter" else settings.groq_api_key
+    wrapper = LLMWrapper(provider=selected_provider, model=selected_model, api_key=api_key)
 
     async def event_stream() -> AsyncGenerator[str, None]:
         assistant_chunks: list[str] = []
@@ -145,5 +216,9 @@ async def stream_chat(
             token_delta = estimated_input_tokens + assistant_token_count
             await increment_daily_quota(user_id, token_delta)
             await _persist_daily_usage(session, user_id, token_delta)
+            if completed and assistant_text:
+                task = asyncio.create_task(_sync_study_turn(payload.message, assistant_text, user_id, conversation_id))
+                _background_study_tasks.add(task)
+                task.add_done_callback(_background_study_tasks.discard)
 
     return StreamingResponse(event_stream(), media_type="text/event-stream")

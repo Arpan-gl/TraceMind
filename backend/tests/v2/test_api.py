@@ -185,3 +185,46 @@ def test_websocket_endpoint():
                 assert frame_3["type"] == "result"
                 assert frame_3["data"]["route"] == "chat"
                 assert frame_3["data"]["answer"] == "WS Chat reply"
+
+
+# ===========================================================================
+# Study Graph, Feedback, and AutoIndex Routes
+# ===========================================================================
+
+def test_graph_topics_and_feedback_and_study_ingest():
+    with TestClient(app) as client:
+        _state.trajectory_store = AsyncMock()
+        _state.trajectory_store.record_feedback = AsyncMock(return_value=True)
+
+        fb_resp = client.post("/v2/feedback", json={"trajectory_id": "traj_1", "feedback": 1})
+        assert fb_resp.status_code == 200
+        assert fb_resp.json()["status"] == "recorded"
+
+        with patch("app.v2.api.StudyMemoryIngestor.ingest_study_turn", new=AsyncMock(return_value=MagicMock(
+            skipped=False, topic="Hybrid Retrieval", nodes_added=2, edges_added=1, chunks_indexed=1, entities=["RRF"]
+        ))):
+            ingest_resp = client.post("/v2/study/ingest", json={
+                "user_query": "Explain RRF",
+                "assistant_answer": "Reciprocal rank fusion merges ranked retrieval lists.",
+            })
+        assert ingest_resp.status_code == 200
+        assert ingest_resp.json()["topic"] == "Hybrid Retrieval"
+
+        topics_resp = client.get("/v2/graph/topics")
+        assert topics_resp.status_code == 200
+        assert isinstance(topics_resp.json(), list)
+
+
+def test_autoindex_optimize_route():
+    with TestClient(app) as client:
+        opt_resp = client.post("/v2/autoindex/optimize", json={
+            "corpus": [
+                {"doc_id": "d1", "title": "BM25", "topic": "Search", "text": "BM25 ranks lexical matches."}
+            ],
+            "validation_queries": [
+                {"query": "BM25 lexical", "relevant_doc_ids": ["d1"]}
+            ],
+            "max_iterations": 1,
+        })
+    assert opt_resp.status_code == 200
+    assert "best_score" in opt_resp.json()

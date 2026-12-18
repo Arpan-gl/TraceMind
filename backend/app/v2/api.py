@@ -22,15 +22,21 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket
+from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from app.v2.config_loader import get_v2_config
 from app.v2.document_ingestion import ingest_document, list_documents
+from app.v2.indexing.autoindex_optimizer import CorpusDocument, ValidationExample, run_autoindex_loop
+from app.v2.indexing.representation_program import load_active_representation_program
+from app.v2.learning.trajectory_store import SQLiteTrajectoryStore
+from app.v2.memory.study_memory import StudyMemoryIngestor
 from app.v2.orchestrator import OrchestratorResult, run_research
+from app.v2.storage.bm25_store import SQLiteBM25Store
 from app.v2.storage.graph_store import GraphStore
+from app.v2.storage.keyword_store import KeywordStore
 from app.v2.storage.vector_store import VectorStore
 from app.v2.voice_pipeline import voice_query
 
@@ -48,11 +54,77 @@ _REPORT_CACHE_SIZE = 50
 class _AppState:
     graph_store: GraphStore
     vector_store: VectorStore
+    keyword_store: KeywordStore
+    trajectory_store: SQLiteTrajectoryStore
     cfg: Any
 
 
 _state = _AppState()
 _state_lock = asyncio.Lock()
+
+
+def _extract_optional_user_id(authorization: Optional[str]) -> str:
+    """Decode Bearer JWT subject if present; return '' on anonymous/invalid callers."""
+    if not authorization or not authorization.startswith("Bearer "):
+        return ""
+    token = authorization.removeprefix("Bearer ").strip()
+    if not token:
+        return ""
+    try:
+        from jose import jwt
+        from app.core.config import get_settings
+
+        settings = get_settings()
+        payload = jwt.decode(token, settings.jwt_secret, algorithms=["HS256"])
+        return str(payload.get("sub") or "")
+    except Exception:
+        return ""
+
+
+async def _persist_chat_pair(
+    conversation_id: str,
+    user_id: str,
+    user_query: str,
+    assistant_answer: str,
+) -> None:
+    """Optionally persist v2 Study Graph chat turns into PostgreSQL conversation history."""
+    if not conversation_id or not user_id or not assistant_answer.strip():
+        return
+    try:
+        from uuid import UUID
+        from sqlalchemy import select
+        from app.core.db import async_session_factory
+        from app.models.conversation import Conversation
+        from app.models.enums import MessageRole
+        from app.models.message import Message
+
+        conv_uuid = UUID(conversation_id)
+        user_uuid = UUID(user_id)
+        async with async_session_factory() as session:
+            conv = await session.scalar(
+                select(Conversation).where(
+                    Conversation.id == conv_uuid,
+                    Conversation.user_id == user_uuid,
+                    Conversation.is_deleted.is_(False),
+                )
+            )
+            if conv is None:
+                return
+            session.add(Message(
+                conversation_id=conv_uuid,
+                role=MessageRole.user,
+                content=user_query,
+                token_count=max(1, len(user_query) // 4),
+            ))
+            session.add(Message(
+                conversation_id=conv_uuid,
+                role=MessageRole.assistant,
+                content=assistant_answer,
+                token_count=max(1, len(assistant_answer) // 4),
+            ))
+            await session.commit()
+    except Exception as exc:
+        logger.debug("Optional PostgreSQL message persist skipped: %s", exc)
 
 
 async def _ensure_state() -> None:
@@ -74,9 +146,15 @@ async def _ensure_state() -> None:
             port=cfg.storage.chroma_port,
         )
         await vector_store.initialize()
+        keyword_store = SQLiteBM25Store(cfg.storage.sqlite_path)
+        await keyword_store.initialize()
+        trajectory_store = SQLiteTrajectoryStore(cfg.storage.sqlite_path)
+        await trajectory_store.initialize()
         _state.cfg = cfg
         _state.graph_store = graph_store
         _state.vector_store = vector_store
+        _state.keyword_store = keyword_store
+        _state.trajectory_store = trajectory_store
         if not cfg.openrouter_api_key and not cfg.groq_api_key:
             logger.warning("No LLM API keys configured (OPENROUTER_API_KEY / GROQ_API_KEY)")
 
@@ -104,11 +182,18 @@ async def lifespan(app: FastAPI):
     await vs.initialize()
     _state.vector_store = vs
 
+    ks = SQLiteBM25Store(cfg.storage.sqlite_path)
+    await ks.initialize()
+    _state.keyword_store = ks
+
+    ts = SQLiteTrajectoryStore(cfg.storage.sqlite_path)
+    await ts.initialize()
+    _state.trajectory_store = ts
+
     logger.info("TraceMind v2 API ready. sqlite=%s chroma=%s",
                 cfg.storage.sqlite_path, cfg.storage.chroma_path)
     yield
 
-    # Shutdown — SQLite and Chroma don't need explicit close in this stack
     logger.info("TraceMind v2 API shutdown.")
 
 
@@ -139,6 +224,8 @@ app.add_middleware(
 class QueryRequest(BaseModel):
     query: str
     history: list[dict] = []
+    conversation_id: Optional[str] = None
+    persist_messages: bool = False
 
 
 class QueryResponse(BaseModel):
@@ -154,6 +241,32 @@ class QueryResponse(BaseModel):
     chunks_indexed: int = 0
     revision_rounds: int = 0
     generated_at: str = ""
+    trajectory_id: str = ""
+    studied_topic: str = ""
+    sources_used: list[str] = []
+    evidence_channels: dict[str, int] = {}
+    sufficiency_confidence: float = 0.0
+    karl_steps: int = 0
+    oapl_advantage: float = 0.0
+
+
+class FeedbackRequest(BaseModel):
+    trajectory_id: str
+    feedback: int  # -1 | 0 | 1
+
+
+class StudyIngestRequest(BaseModel):
+    user_query: str
+    assistant_answer: str
+    conversation_id: Optional[str] = None
+    topic_hint: str = ""
+
+
+class AutoIndexOptimizeRequest(BaseModel):
+    corpus: list[dict[str, str]]
+    validation_queries: list[dict[str, Any]]
+    max_iterations: int = 2
+    top_k: int = 10
 
 
 class HealthResponse(BaseModel):
@@ -185,10 +298,19 @@ def _orchestrator_to_response(result: OrchestratorResult) -> QueryResponse:
         chunks_indexed=result.chunks_indexed,
         revision_rounds=result.revision_rounds,
         generated_at=datetime.now(tz=timezone.utc).isoformat(),
+        trajectory_id=getattr(result, "trajectory_id", "") or "",
+        studied_topic=getattr(result, "studied_topic", "") or "",
+        sources_used=list(getattr(result, "sources_used", []) or []),
+        evidence_channels=dict(getattr(result, "evidence_channels", {}) or {}),
+        sufficiency_confidence=float(getattr(result, "sufficiency_confidence", 0.0) or 0.0),
+        karl_steps=int(getattr(result, "karl_steps", 0) or 0),
+        oapl_advantage=float(getattr(result, "oapl_advantage", 0.0) or 0.0),
     )
 
     if result.route == "chat" and result.chat_result:
         resp.answer = result.chat_result.answer
+        if not resp.sources_used and getattr(result.chat_result, "sources_used", None):
+            resp.sources_used = list(result.chat_result.sources_used)
 
     elif result.route == "clarification":
         resp.question = result.clarification_question
@@ -231,35 +353,55 @@ async def health():
 
 
 @app.post("/v2/query", response_model=QueryResponse)
-async def query(req: QueryRequest):
+async def query(
+    req: QueryRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     """
-    Submit a text query. Returns a research report, a chat answer, or a
-    clarification question depending on the intent of the query.
+    Submit a text query. Uses the 11-stage hybrid retrieval + sufficiency gate +
+    KARL + OAPL + Study Memory pipeline when keyword_store is active.
     """
     if not req.query.strip():
         raise HTTPException(status_code=400, detail="query must not be empty")
 
     await _ensure_state()
+    user_id = _extract_optional_user_id(authorization)
+    keyword_store = getattr(_state, "keyword_store", None)
+    trajectory_store = getattr(_state, "trajectory_store", None)
+
+    kwargs: dict[str, Any] = {
+        "history": req.history,
+        "graph_store": _state.graph_store,
+        "vector_store": _state.vector_store,
+        "cfg": _state.cfg,
+    }
+    if keyword_store is not None:
+        kwargs["keyword_store"] = keyword_store
+    if trajectory_store is not None:
+        kwargs["trajectory_store"] = trajectory_store
+    if user_id:
+        kwargs["user_id"] = user_id
+    if req.conversation_id:
+        kwargs["conversation_id"] = req.conversation_id
 
     try:
-        result = await run_research(
-            req.query,
-            history=req.history,
-            graph_store=_state.graph_store,
-            vector_store=_state.vector_store,
-            cfg=_state.cfg,
-        )
+        result = await run_research(req.query, **kwargs)
     except Exception as exc:
         logger.error("Orchestrator error: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
 
-    return _orchestrator_to_response(result)
+    resp = _orchestrator_to_response(result)
+    if req.persist_messages and req.conversation_id and user_id:
+        assistant_text = resp.answer or resp.executive_summary or resp.markdown or resp.question or ""
+        await _persist_chat_pair(req.conversation_id, user_id, req.query, assistant_text)
+    return resp
 
 
 @app.post("/v2/voice")
 async def voice(
     audio: UploadFile = File(...),
     history_json: str = Form(default="[]"),
+    authorization: Optional[str] = Header(default=None),
 ):
     """
     Upload an audio file. Returns:
@@ -280,15 +422,25 @@ async def voice(
         raise HTTPException(status_code=400, detail="audio file is empty")
 
     await _ensure_state()
+    user_id = _extract_optional_user_id(authorization)
+    keyword_store = getattr(_state, "keyword_store", None)
+    trajectory_store = getattr(_state, "trajectory_store", None)
+
+    voice_kwargs: dict[str, Any] = {
+        "history": history,
+        "graph_store": _state.graph_store,
+        "vector_store": _state.vector_store,
+        "cfg": _state.cfg,
+    }
+    if keyword_store is not None:
+        voice_kwargs["keyword_store"] = keyword_store
+    if trajectory_store is not None:
+        voice_kwargs["trajectory_store"] = trajectory_store
+    if user_id:
+        voice_kwargs["user_id"] = user_id
 
     try:
-        transcript, tts = await voice_query(
-            audio_bytes,
-            history=history,
-            graph_store=_state.graph_store,
-            vector_store=_state.vector_store,
-            cfg=_state.cfg,
-        )
+        transcript, tts = await voice_query(audio_bytes, **voice_kwargs)
     except Exception as exc:
         logger.error("Voice pipeline error: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -310,22 +462,137 @@ async def documents():
 
 
 @app.post("/v2/documents", response_model=DocumentResponse)
-async def upload_document(file: UploadFile = File(...)):
-    """Persist and index a paper/document/text file in GraphRAG storage."""
+async def upload_document(
+    file: UploadFile = File(...),
+    authorization: Optional[str] = Header(default=None),
+):
+    """Persist and index a paper/document/text file in GraphRAG + BM25 storage."""
     data = await file.read()
     if not data:
         raise HTTPException(status_code=400, detail="document is empty")
     await _ensure_state()
+    user_id = _extract_optional_user_id(authorization)
+    keyword_store = getattr(_state, "keyword_store", None)
     try:
         return await ingest_document(
             file.filename or "document.txt",
             data,
             graph_store=_state.graph_store,
             vector_store=_state.vector_store,
+            keyword_store=keyword_store,
+            user_id=user_id,
             cfg=_state.cfg,
         )
     except (ValueError, ImportError) as exc:
         raise HTTPException(status_code=415, detail=str(exc)) from exc
+
+
+@app.get("/v2/graph/topics")
+async def list_studied_topics(authorization: Optional[str] = Header(default=None)):
+    """List persistent Topic nodes studied across all user conversations."""
+    await _ensure_state()
+    user_id = _extract_optional_user_id(authorization)
+    results = await _state.graph_store.search_nodes("", node_type="Topic", limit=50)
+    topics: list[dict[str, Any]] = []
+    for res in results:
+        props = res.node.properties or {}
+        node_user = str(props.get("user_id", "")).strip()
+        if user_id and node_user and node_user != user_id:
+            continue
+        topics.append({
+            "node_id": res.node.node_id,
+            "topic": res.node.label,
+            "summary": props.get("summary", ""),
+            "source_type": props.get("source_type", "study_chat"),
+            "conversation_id": props.get("conversation_id", ""),
+            "updated_at": res.node.updated_at.isoformat() if res.node.updated_at else "",
+        })
+    topics.sort(key=lambda t: t["updated_at"], reverse=True)
+    return topics
+
+
+@app.post("/v2/study/ingest")
+async def study_ingest(
+    req: StudyIngestRequest,
+    authorization: Optional[str] = Header(default=None),
+):
+    """Explicitly ingest a studied Q&A exchange into Graph + Vector + BM25."""
+    await _ensure_state()
+    user_id = _extract_optional_user_id(authorization)
+    res = await StudyMemoryIngestor.ingest_study_turn(
+        user_query=req.user_query,
+        assistant_answer=req.assistant_answer,
+        graph_store=_state.graph_store,
+        vector_store=_state.vector_store,
+        keyword_store=getattr(_state, "keyword_store", None),
+        user_id=user_id,
+        conversation_id=req.conversation_id or "",
+        topic_hint=req.topic_hint,
+        cfg=_state.cfg,
+    )
+    return {
+        "skipped": res.skipped,
+        "topic": res.topic,
+        "nodes_added": res.nodes_added,
+        "edges_added": res.edges_added,
+        "chunks_indexed": res.chunks_indexed,
+        "entities": res.entities,
+    }
+
+
+@app.post("/v2/feedback")
+async def submit_feedback(req: FeedbackRequest):
+    """Record explicit user feedback (-1/0/+1) on an OAPL trajectory."""
+    await _ensure_state()
+    ts = getattr(_state, "trajectory_store", None)
+    if ts is None:
+        raise HTTPException(status_code=503, detail="trajectory store not initialized")
+    ok = await ts.record_feedback(req.trajectory_id, req.feedback)
+    if not ok:
+        raise HTTPException(status_code=404, detail="trajectory not found")
+    return {"status": "recorded", "trajectory_id": req.trajectory_id, "feedback": max(-1, min(1, req.feedback))}
+
+
+@app.post("/v2/autoindex/optimize")
+async def optimize_autoindex(req: AutoIndexOptimizeRequest):
+    """Run the closed-loop AutoIndex optimizer over a corpus and validation queries."""
+    await _ensure_state()
+    corpus = [
+        CorpusDocument(
+            doc_id=d["doc_id"],
+            text=d["text"],
+            title=d.get("title", ""),
+            topic=d.get("topic", ""),
+            source_type=d.get("source_type", "document"),
+        )
+        for d in req.corpus
+        if d.get("doc_id") and d.get("text")
+    ]
+    val = [
+        ValidationExample(query=v["query"], relevant_doc_ids=list(v.get("relevant_doc_ids", [])))
+        for v in req.validation_queries
+        if v.get("query")
+    ]
+    initial = await load_active_representation_program(_state.cfg.storage.sqlite_path)
+    res = await run_autoindex_loop(
+        corpus,
+        val,
+        initial_config=initial,
+        max_iterations=max(1, min(5, req.max_iterations)),
+        top_k=req.top_k,
+        persist_db_path=_state.cfg.storage.sqlite_path,
+        cfg=_state.cfg,
+    )
+    return {
+        "improved": res.improved,
+        "program_id": res.best_config.program_id,
+        "version": res.best_config.version,
+        "baseline_score": res.baseline_metrics.composite_score,
+        "best_score": res.best_metrics.composite_score,
+        "recall_at_k": res.best_metrics.recall_at_k,
+        "ndcg_at_k": res.best_metrics.ndcg_at_k,
+        "history": res.history,
+    }
 
 
 @app.get("/v2/report/{report_id}")
@@ -374,13 +641,18 @@ async def websocket_query(websocket: WebSocket):
 
         await websocket.send_json({"type": "progress", "message": "Routing query..."})
 
-        result = await run_research(
-            query_text,
-            history=history,
-            graph_store=_state.graph_store,
-            vector_store=_state.vector_store,
-            cfg=_state.cfg,
-        )
+        ws_kwargs: dict[str, Any] = {
+            "history": history,
+            "graph_store": _state.graph_store,
+            "vector_store": _state.vector_store,
+            "cfg": _state.cfg,
+        }
+        if getattr(_state, "keyword_store", None) is not None:
+            ws_kwargs["keyword_store"] = _state.keyword_store
+        if getattr(_state, "trajectory_store", None) is not None:
+            ws_kwargs["trajectory_store"] = _state.trajectory_store
+
+        result = await run_research(query_text, **ws_kwargs)
 
         await websocket.send_json({"type": "progress", "message": "Done."})
 
