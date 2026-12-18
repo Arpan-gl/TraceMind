@@ -170,75 +170,92 @@ async def voice_query(
     *,
     graph_store,
     vector_store,
+    keyword_store=None,
+    trajectory_store=None,
+    user_id: str = "",
+    conversation_id: str = "",
     cfg: Optional[V2Config] = None,
 ) -> tuple[str, TTSResult]:
     """
     Full voice pipeline:
-      audio_bytes → STT → Orchestrator → answer text → TTS
-
-    Returns (transcript, TTSResult) so the caller can send both the text
-    response (for display) and the audio (for playback).
+      audio_bytes -> STT -> Hybrid Orchestrator -> answer text -> TTS
     """
     from app.v2.agents.chat_agent import chat
     from app.v2.agents.intent_router import classify_intent
     from app.v2.llm_client import chat_completion
-    from app.v2.orchestrator import run_research
+    from app.v2.orchestrator import run_hybrid_orchestrator, run_research
 
     if cfg is None:
         cfg = get_v2_config()
 
-    # STT
     stt = await transcribe_audio(audio_bytes, cfg=cfg)
     if not stt.transcript:
         tts = await synthesize_speech("Sorry, I couldn't understand the audio. Please try again.")
         return "", tts
 
-    # Keep normal voice conversation fast. The old implementation sent every
-    # utterance through the full research pipeline, including web search and
-    # wiki/report generation. Only an explicitly research-routed utterance
-    # should pay that cost.
-    try:
-        intent = await classify_intent(stt.transcript, cfg=cfg)
-    except Exception:
-        intent = None
-
-    if intent and intent.route == "deep_research":
-        result = await run_research(
+    if keyword_store is not None:
+        result = await run_hybrid_orchestrator(
             stt.transcript,
             history=history,
             graph_store=graph_store,
             vector_store=vector_store,
+            keyword_store=keyword_store,
+            trajectory_store=trajectory_store,
+            user_id=user_id,
+            conversation_id=conversation_id,
             cfg=cfg,
         )
-        if result.route == "clarification":
+        if result.route == "chat" and result.chat_result:
+            answer_text = result.chat_result.answer
+        elif result.route == "clarification":
             answer_text = result.clarification_question
         elif result.route == "research" and result.report:
             answer_text = result.report.executive_summary
         else:
             answer_text = "I completed the research. Please check the report."
     else:
-        chat_result = await chat(
-            stt.transcript,
-            history=history,
-            graph_store=graph_store,
-            vector_store=vector_store,
-            cfg=cfg,
-        )
-        if chat_result.grounded and not chat_result.needs_research:
-            answer_text = chat_result.answer
-        else:
-            messages = [
-                {"role": "system", "content": "Answer the user's spoken question clearly and briefly."},
-                *history[-6:],
-                {"role": "user", "content": stt.transcript},
-            ]
-            answer_text = await chat_completion(
-                messages,
-                model=cfg.llm.default_model,
-                max_tokens=min(512, cfg.llm.max_tokens),
-                temperature=0.2,
+        try:
+            intent = await classify_intent(stt.transcript, cfg=cfg)
+        except Exception:
+            intent = None
+
+        if intent and intent.route == "deep_research":
+            result = await run_research(
+                stt.transcript,
+                history=history,
+                graph_store=graph_store,
+                vector_store=vector_store,
                 cfg=cfg,
             )
+            if result.route == "clarification":
+                answer_text = result.clarification_question
+            elif result.route == "research" and result.report:
+                answer_text = result.report.executive_summary
+            else:
+                answer_text = "I completed the research. Please check the report."
+        else:
+            chat_result = await chat(
+                stt.transcript,
+                history=history,
+                graph_store=graph_store,
+                vector_store=vector_store,
+                cfg=cfg,
+            )
+            if chat_result.grounded and not chat_result.needs_research:
+                answer_text = chat_result.answer
+            else:
+                messages = [
+                    {"role": "system", "content": "Answer the user's spoken question clearly and briefly."},
+                    *history[-6:],
+                    {"role": "user", "content": stt.transcript},
+                ]
+                answer_text = await chat_completion(
+                    messages,
+                    model=cfg.llm.default_model,
+                    max_tokens=min(512, cfg.llm.max_tokens),
+                    temperature=0.2,
+                    cfg=cfg,
+                )
 
     # gTTS adds another network round trip; keep it opt-in so text answers are
     # returned as soon as OpenRouter completes.

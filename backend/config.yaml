@@ -72,3 +72,20 @@ logging:
   # Structured JSON logs go to this file (in addition to stdout).
   log_file: "data/logs/tracemind_v2.jsonl"
   level: "INFO"
+
+hybrid:
+  rrf_k: 60
+  vector_weight: 1.0
+  graph_weight: 1.05
+  bm25_weight: 1.0
+  sufficiency_threshold: 0.42
+  max_evidence_chars: 7000
+
+karl:
+  max_steps: 2
+  compression_char_threshold: 5500
+
+oapl:
+  beta1: 0.5
+  beta2: 0.1
+  num_candidates: 2

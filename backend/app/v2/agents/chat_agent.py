@@ -23,7 +23,13 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 from app.v2.config_loader import V2Config, get_v2_config
+from app.v2.learning.oapl_scorer import (
+    CandidateTrajectory,
+    OAPLSelectionResult,
+    select_best_oapl_candidate,
+)
 from app.v2.llm_client import chat_completion
+from app.v2.retrieval.rerank_and_gate import RerankedCandidate
 from app.v2.storage.graph_store import GraphStore
 from app.v2.storage.vector_store import VectorStore, VectorSearchResult
 
@@ -90,6 +96,116 @@ def _build_context(chunks: list[VectorSearchResult]) -> tuple[str, list[str]]:
         titles.append(title)
         total += len(entry)
     return "\n---\n".join(parts), titles
+
+
+def build_evidence_context(evidence: list[RerankedCandidate], *, max_chars: int = MAX_CONTEXT_CHARS) -> tuple[str, list[str]]:
+    """Build structured grounded context from hybrid-retrieved & reranked evidence."""
+    parts: list[str] = []
+    titles: list[str] = []
+    total = 0
+    for item in evidence:
+        cand = item.candidate
+        title = cand.title or cand.topic or cand.doc_id
+        channels = "+".join(cand.channels) if cand.channels else "hybrid"
+        graph_note = f"\nRelated Concepts: {cand.graph_context}" if cand.graph_context else ""
+        entry = (
+            f"[{title} | source={cand.source_type} | channels={channels} | score={item.final_score:.2f}]\n"
+            f"{cand.text}{graph_note}\n"
+        )
+        if parts and total + len(entry) > max_chars:
+            break
+        parts.append(entry)
+        if title not in titles:
+            titles.append(title)
+        total += len(entry)
+    return "\n---\n".join(parts), titles
+
+
+async def answer_from_evidence(
+    question: str,
+    evidence: list[RerankedCandidate],
+    history: Optional[list[dict]] = None,
+    *,
+    cfg: Optional[V2Config] = None,
+) -> tuple[ChatResult, OAPLSelectionResult]:
+    """
+    Generate a strictly grounded answer from selected hybrid evidence and score
+    candidates using OAPL advantage + KL regularization.
+    """
+    if cfg is None:
+        cfg = get_v2_config()
+    if history is None:
+        history = []
+
+    if not evidence:
+        messages = [
+            {"role": "system", "content": _NO_CONTEXT_SYSTEM},
+            *history[-6:],
+            {"role": "user", "content": question},
+        ]
+        try:
+            answer = await chat_completion(messages, model=cfg.llm.default_model, cfg=cfg)
+        except Exception as exc:
+            logger.error("answer_from_evidence LLM failed: %s", exc)
+            answer = "I encountered an error generating a response. Please try again."
+        res = ChatResult(answer=answer, grounded=False, needs_research=True, sources_used=[])
+        oapl = select_best_oapl_candidate([CandidateTrajectory(answer=answer, prior_confidence=0.5)], [])
+        return res, oapl
+
+    context_str, source_titles = build_evidence_context(evidence, max_chars=cfg.hybrid.max_evidence_chars)
+    messages = [
+        {"role": "system", "content": _GROUNDED_SYSTEM},
+        *history[-6:],
+        {
+            "role": "user",
+            "content": (
+                f"Retrieved Study & Research Context:\n{context_str}\n\n"
+                f"Question: {question}"
+            ),
+        },
+    ]
+
+    num_candidates = max(1, min(3, int(cfg.oapl.num_candidates)))
+    candidates: list[CandidateTrajectory] = []
+    for idx in range(num_candidates):
+        temp = 0.15 if idx == 0 else 0.45
+        try:
+            ans = await chat_completion(
+                messages,
+                model=cfg.llm.default_model,
+                temperature=temp,
+                cfg=cfg,
+            )
+            candidates.append(
+                CandidateTrajectory(
+                    answer=ans,
+                    cited_titles=source_titles,
+                    prior_confidence=evidence[0].final_score,
+                )
+            )
+        except Exception as exc:
+            logger.error("answer_from_evidence candidate %d failed: %s", idx, exc)
+
+    if not candidates:
+        fallback = "I encountered an error generating a response. Please try again."
+        res = ChatResult(answer=fallback, grounded=False, needs_research=False, sources_used=source_titles)
+        oapl = select_best_oapl_candidate([CandidateTrajectory(answer=fallback, prior_confidence=0.1)], evidence)
+        return res, oapl
+
+    oapl_res = select_best_oapl_candidate(
+        candidates,
+        evidence,
+        beta1=cfg.oapl.beta1,
+        beta2=cfg.oapl.beta2,
+    )
+    chat_res = ChatResult(
+        answer=oapl_res.selected.answer,
+        grounded=True,
+        needs_research=False,
+        sources_used=source_titles,
+        wiki_scores=[e.final_score for e in evidence],
+    )
+    return chat_res, oapl_res
 
 
 # ---------------------------------------------------------------------------

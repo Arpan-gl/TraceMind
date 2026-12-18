@@ -30,7 +30,9 @@ from typing import Optional
 
 from app.v2.agents.processor import ProcessedChunk
 from app.v2.config_loader import V2Config, get_v2_config
+from app.v2.indexing.representation_program import RepresentationProgram
 from app.v2.storage.graph_store import Edge, GraphStore, Node
+from app.v2.storage.keyword_store import KeywordDocument, KeywordStore
 from app.v2.storage.vector_store import VectorDocument, VectorStore
 
 logger = logging.getLogger(__name__)
@@ -77,6 +79,9 @@ async def build_graph(
     *,
     graph_store: GraphStore,
     vector_store: VectorStore,
+    keyword_store: Optional[KeywordStore] = None,
+    representation_program: Optional[RepresentationProgram] = None,
+    user_id: str = "",
     cfg: Optional[V2Config] = None,
 ) -> GraphBuildResult:
     """
@@ -97,6 +102,8 @@ async def build_graph(
     nodes_added = 0
     edges_added = 0
     vector_docs: list[VectorDocument] = []
+    keyword_docs: list[KeywordDocument] = []
+    program = representation_program or RepresentationProgram()
 
     for chunk in chunks:
         # Collect entity node IDs for edge creation
@@ -118,6 +125,7 @@ async def build_graph(
                     "confidence": entity.confidence,
                     "source_url": chunk.source_url,
                     "topic": chunk.metadata.get("topic", ""),
+                    **({"user_id": user_id} if user_id else {}),
                 },
             )
             try:
@@ -163,21 +171,47 @@ async def build_graph(
             list(entity_node_ids.values())[0]
             if entity_node_ids else ""
         )
+        doc_id = _chunk_doc_id(chunk.chunk_id)
+        topic = str(chunk.metadata.get("topic", ""))
+        source_title = str(chunk.metadata.get("source_title", ""))
+        rep_list = program.transform_document(
+            chunk.text,
+            title=source_title,
+            topic=topic,
+            source_type=chunk.source_type,
+            source_url=chunk.source_url,
+            metadata=chunk.metadata,
+        )
+        rep_chunk = rep_list[0] if rep_list else None
+        rep_text = rep_chunk.represented_text if rep_chunk else chunk.text
+        keywords = rep_chunk.keywords if rep_chunk else ""
+        doc_meta = {
+            "source_url": chunk.source_url,
+            "source_type": chunk.source_type,
+            "source_title": source_title,
+            "topic": topic,
+            "node_id": top_entity_node_id,
+            "chunk_index": str(chunk.chunk_index),
+        }
+        if user_id:
+            doc_meta["user_id"] = user_id
+
         vector_docs.append(VectorDocument(
-            doc_id=_chunk_doc_id(chunk.chunk_id),
-            text=chunk.text,
-            metadata={
-                "source_url": chunk.source_url,
-                "source_type": chunk.source_type,
-                "source_title": chunk.metadata.get("source_title", ""),
-                "topic": chunk.metadata.get("topic", ""),
-                "node_id": top_entity_node_id,
-                "chunk_index": str(chunk.chunk_index),
-            },
+            doc_id=doc_id,
+            text=rep_text,
+            metadata=doc_meta,
+        ))
+        keyword_docs.append(KeywordDocument(
+            doc_id=doc_id,
+            text=rep_text,
+            title=source_title,
+            topic=topic,
+            keywords=keywords,
+            metadata=doc_meta,
         ))
 
     # ---------------------------------------------------------------
-    # 4. Batch upsert into VectorStore
+    # 4. Batch upsert into VectorStore and KeywordStore (BM25)
     # ---------------------------------------------------------------
     chunks_indexed = 0
     if vector_docs:
@@ -186,6 +220,13 @@ async def build_graph(
             chunks_indexed = len(vector_docs)
         except Exception as exc:
             logger.error("GraphBuilder: VectorStore batch upsert failed: %s", exc)
+
+    if keyword_docs and keyword_store is not None:
+        try:
+            await keyword_store.upsert(keyword_docs)
+            chunks_indexed = max(chunks_indexed, len(keyword_docs))
+        except Exception as exc:
+            logger.error("GraphBuilder: KeywordStore batch upsert failed: %s", exc)
 
     logger.info(
         "GraphBuilder: %d nodes, %d edges, %d chunks indexed",

@@ -81,6 +81,29 @@ class LoggingConfig:
 
 
 @dataclass
+class HybridConfig:
+    rrf_k: int = 60
+    vector_weight: float = 1.0
+    graph_weight: float = 1.05
+    bm25_weight: float = 1.0
+    sufficiency_threshold: float = 0.42
+    max_evidence_chars: int = 7000
+
+
+@dataclass
+class KARLConfig:
+    max_steps: int = 2
+    compression_char_threshold: int = 5500
+
+
+@dataclass
+class OAPLConfig:
+    beta1: float = 0.5
+    beta2: float = 0.1
+    num_candidates: int = 1
+
+
+@dataclass
 class V2Config:
     llm: LLMConfig
     stt: STTConfig
@@ -89,6 +112,9 @@ class V2Config:
     research: ResearchConfig
     storage: StorageConfig
     logging: LoggingConfig
+    hybrid: HybridConfig = field(default_factory=HybridConfig)
+    karl: KARLConfig = field(default_factory=KARLConfig)
+    oapl: OAPLConfig = field(default_factory=OAPLConfig)
 
     # API keys are NOT in config.yaml — they come from environment variables
     # only, to keep secrets out of the yaml file.
@@ -152,6 +178,9 @@ def _build_v2_config(raw: dict) -> V2Config:
     research_raw = raw.get("research", {})
     storage_raw = raw.get("storage", {})
     logging_raw = raw.get("logging", {})
+    hybrid_raw = raw.get("hybrid", {})
+    karl_raw = raw.get("karl", {})
+    oapl_raw = raw.get("oapl", {})
 
     cfg = V2Config(
         llm=LLMConfig(
@@ -193,6 +222,23 @@ def _build_v2_config(raw: dict) -> V2Config:
         logging=LoggingConfig(
             log_file=logging_raw.get("log_file", "data/logs/tracemind_v2.jsonl"),
             level=logging_raw.get("level", "INFO"),
+        ),
+        hybrid=HybridConfig(
+            rrf_k=int(hybrid_raw.get("rrf_k", 60)),
+            vector_weight=float(hybrid_raw.get("vector_weight", 1.0)),
+            graph_weight=float(hybrid_raw.get("graph_weight", 1.05)),
+            bm25_weight=float(hybrid_raw.get("bm25_weight", 1.0)),
+            sufficiency_threshold=float(hybrid_raw.get("sufficiency_threshold", 0.42)),
+            max_evidence_chars=int(hybrid_raw.get("max_evidence_chars", 7000)),
+        ),
+        karl=KARLConfig(
+            max_steps=int(karl_raw.get("max_steps", 2)),
+            compression_char_threshold=int(karl_raw.get("compression_char_threshold", 5500)),
+        ),
+        oapl=OAPLConfig(
+            beta1=float(oapl_raw.get("beta1", 0.5)),
+            beta2=float(oapl_raw.get("beta2", 0.1)),
+            num_candidates=int(oapl_raw.get("num_candidates", 1)),
         ),
         # Keys come from env — never from yaml
         openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),

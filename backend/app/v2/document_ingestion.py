@@ -10,8 +10,13 @@ from pathlib import Path
 from app.v2.agents.graph_builder import build_graph
 from app.v2.agents.processor import process_sources
 from app.v2.config_loader import V2Config
+from app.v2.indexing.representation_program import (
+    RepresentationProgram,
+    load_active_representation_program,
+)
 from app.v2.sources.source_adapter import SourceResult
 from app.v2.storage.graph_store import GraphStore, Node
+from app.v2.storage.keyword_store import KeywordStore
 from app.v2.storage.vector_store import VectorStore
 
 
@@ -45,6 +50,8 @@ async def ingest_document(
     *,
     graph_store: GraphStore,
     vector_store: VectorStore,
+    keyword_store: KeywordStore | None = None,
+    user_id: str = "",
     cfg: V2Config,
 ) -> dict:
     text = extract_document_text(filename, data).strip()
@@ -70,6 +77,7 @@ async def ingest_document(
             "source_url": source_url,
             "raw_path": str(raw_path),
             "content_length": len(text),
+            **({"user_id": user_id} if user_id else {}),
         },
     ))
 
@@ -79,10 +87,20 @@ async def ingest_document(
         snippet=text[:1000],
         full_text=text,
         source_type="document",
-        metadata={"filename": safe_name, "document_id": document_id},
+        metadata={"filename": safe_name, "document_id": document_id, "topic": safe_name, **({"user_id": user_id} if user_id else {})},
     )
+    rep_cfg = await load_active_representation_program(cfg.storage.sqlite_path)
+    program = RepresentationProgram(rep_cfg)
     chunks = await process_sources([source], [], topic=safe_name, cfg=cfg)
-    graph_result = await build_graph(chunks, graph_store=graph_store, vector_store=vector_store, cfg=cfg)
+    graph_result = await build_graph(
+        chunks,
+        graph_store=graph_store,
+        vector_store=vector_store,
+        keyword_store=keyword_store,
+        representation_program=program,
+        user_id=user_id,
+        cfg=cfg,
+    )
     return {
         "document_id": document_id,
         "filename": safe_name,

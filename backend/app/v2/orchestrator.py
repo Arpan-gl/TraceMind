@@ -30,11 +30,12 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from app.v2.agents.chat_agent import ChatResult, chat
+from app.v2.agents.chat_agent import ChatResult, answer_from_evidence, chat
 from app.v2.agents.clarification_agent import ClarificationResult, maybe_clarify
 from app.v2.agents.compressor import compress_sources
 from app.v2.agents.graph_builder import GraphBuildResult, build_graph
 from app.v2.agents.intent_router import IntentResult, classify_intent
+from app.v2.agents.karl_search_agent import run_karl_research_loop
 from app.v2.agents.processor import process_sources
 from app.v2.agents.ranker import RankerResult, rank_sources
 from app.v2.agents.report_service import ResearchReport, generate_report
@@ -42,11 +43,20 @@ from app.v2.agents.research_planner import ResearchPlan, plan_research
 from app.v2.agents.reviewer_writer import review_wiki, revise_wiki
 from app.v2.agents.wiki_generator import WikiDraft, generate_wiki
 from app.v2.config_loader import V2Config, get_v2_config
+from app.v2.indexing.representation_program import (
+    RepresentationProgram,
+    load_active_representation_program,
+)
+from app.v2.learning.oapl_scorer import calibrate_rrf_weights, compute_groundedness_reward
+from app.v2.learning.trajectory_store import SQLiteTrajectoryStore, TrajectoryRecord
+from app.v2.memory.study_memory import StudyMemoryIngestor
+from app.v2.retrieval.hybrid_pipeline import run_hybrid_retrieval
 from app.v2.sources.github_agent import GitHubAgent
 from app.v2.sources.paper_agent import PaperAgent
 from app.v2.sources.source_adapter import SourceResult
 from app.v2.sources.web_agent import WebAgent
 from app.v2.storage.graph_store import GraphStore
+from app.v2.storage.keyword_store import KeywordStore
 from app.v2.storage.vector_store import VectorStore
 
 logger = logging.getLogger(__name__)
@@ -81,6 +91,19 @@ class OrchestratorResult:
     chunks_indexed: int = 0
     revision_rounds: int = 0
     error: str = ""
+    trajectory_id: str = ""
+    evidence_channels: dict[str, int] = None  # type: ignore[assignment]
+    sufficiency_confidence: float = 0.0
+    karl_steps: int = 0
+    oapl_advantage: float = 0.0
+    studied_topic: str = ""
+    sources_used: list[str] = None  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if self.evidence_channels is None:
+            self.evidence_channels = {}
+        if self.sources_used is None:
+            self.sources_used = []
 
 
 # ---------------------------------------------------------------------------
@@ -155,14 +178,304 @@ async def _crawl_top_k(
 # Public API
 # ---------------------------------------------------------------------------
 
+async def run_hybrid_orchestrator(
+    query: str,
+    history: Optional[list[dict]] = None,
+    *,
+    graph_store: GraphStore,
+    vector_store: VectorStore,
+    keyword_store: Optional[KeywordStore] = None,
+    trajectory_store: Optional[SQLiteTrajectoryStore] = None,
+    user_id: str = "",
+    conversation_id: str = "",
+    cfg: Optional[V2Config] = None,
+) -> OrchestratorResult:
+    """
+    Full 11-stage Hybrid Retrieval + KARL + AutoIndex + OAPL + Study Memory
+    orchestration pipeline matching Diagram 1.
+    """
+    if cfg is None:
+        cfg = get_v2_config()
+    if history is None:
+        history = []
+
+    # Calibrate RRF channel weights from logged OAPL trajectories when available
+    channel_weights = {
+        "vector": cfg.hybrid.vector_weight,
+        "graph": cfg.hybrid.graph_weight,
+        "bm25": cfg.hybrid.bm25_weight,
+    }
+    if trajectory_store is not None:
+        try:
+            recent_trajs = await trajectory_store.list_trajectories(limit=100)
+            if recent_trajs:
+                channel_weights = calibrate_rrf_weights(recent_trajs, base_weights=channel_weights)
+        except Exception as exc:
+            logger.warning("OAPL calibration skipped: %s", exc)
+
+    # Stages 1-8: Query Understanding -> Expansion -> 3-Way Retrieval -> RRF ->
+    # Dedup -> Cross-Encoder Rerank -> Evidence Selection -> Sufficiency Gate
+    hybrid = await run_hybrid_retrieval(
+        query,
+        history=history,
+        vector_store=vector_store,
+        graph_store=graph_store,
+        keyword_store=keyword_store,
+        user_id=user_id or None,
+        channel_weights=channel_weights,
+        cfg=cfg,
+    )
+
+    if hybrid.analysis.is_ambiguous:
+        question = hybrid.analysis.clarification_question or f"Could you clarify what aspect of '{query}' you want to explore?"
+        return OrchestratorResult(
+            route="clarification",
+            clarification_question=question,
+            evidence_channels=hybrid.channel_counts,
+        )
+
+    evidence_ids = [e.candidate.doc_id for e in hybrid.selected_evidence]
+    channels_used = sorted({ch for e in hybrid.selected_evidence for ch in e.candidate.channels})
+
+    # Stage 9a: Evidence sufficient? YES -> Build Evidence Context -> Chat Agent
+    if hybrid.sufficiency.sufficient:
+        chat_res, oapl_res = await answer_from_evidence(
+            query,
+            hybrid.selected_evidence,
+            history=history,
+            cfg=cfg,
+        )
+        study_res = await StudyMemoryIngestor.ingest_study_turn(
+            user_query=query,
+            assistant_answer=chat_res.answer,
+            graph_store=graph_store,
+            vector_store=vector_store,
+            keyword_store=keyword_store,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            topic_hint=" ".join(hybrid.analysis.key_entities[:3]),
+            cfg=cfg,
+        )
+        traj_id = ""
+        if trajectory_store is not None:
+            try:
+                rec = await trajectory_store.log_trajectory(
+                    TrajectoryRecord(
+                        user_id=user_id,
+                        conversation_id=conversation_id,
+                        query=query,
+                        route="chat",
+                        channels=channels_used,
+                        evidence_ids=evidence_ids,
+                        selected_answer=chat_res.answer,
+                        groundedness_reward=oapl_res.reward,
+                        advantage=oapl_res.advantage,
+                    )
+                )
+                traj_id = rec.trajectory_id
+            except Exception as exc:
+                logger.warning("Trajectory logging failed: %s", exc)
+
+        return OrchestratorResult(
+            route="chat",
+            chat_result=chat_res,
+            chunks_indexed=study_res.chunks_indexed,
+            trajectory_id=traj_id,
+            evidence_channels=hybrid.channel_counts,
+            sufficiency_confidence=hybrid.sufficiency.confidence,
+            oapl_advantage=oapl_res.advantage,
+            studied_topic=study_res.topic,
+            sources_used=chat_res.sources_used,
+        )
+
+    # Stage 9b: Evidence sufficient? NO -> KARL Research Loop + Research Planner
+    topic = hybrid.analysis.normalized_query or query
+    try:
+        plan = await plan_research(topic, cfg=cfg)
+    except Exception as exc:
+        logger.error("Research Planner failed: %s", exc)
+        from app.v2.agents.research_planner import ResearchPlan
+        plan = ResearchPlan(
+            topic=topic,
+            sub_questions=hybrid.expanded.sub_queries or [f"What is {topic}?"],
+            source_adapters=["web"],
+            round_count=1,
+        )
+
+    if plan.low_confidence and not hybrid.analysis.key_entities:
+        return OrchestratorResult(
+            route="clarification",
+            clarification_question=f"Could you give more detail about what aspect of '{topic}' you want to research?",
+            evidence_channels=hybrid.channel_counts,
+        )
+
+    adapters = _adapter_factory(plan.source_adapters, cfg)
+    karl_res = await run_karl_research_loop(
+        topic,
+        initial_queries=plan.sub_questions,
+        missing_aspects=hybrid.sufficiency.missing_aspects,
+        search_fn=lambda qs: _fan_out_search(qs, adapters, max_results=cfg.search.max_results),
+        max_steps=cfg.karl.max_steps,
+        compression_char_threshold=cfg.karl.compression_char_threshold,
+        cfg=cfg,
+    )
+    all_sources = karl_res.sources
+
+    try:
+        ranked: RankerResult = await rank_sources(
+            topic,
+            all_sources,
+            top_k=cfg.research.top_k_full_scrape,
+            cfg=cfg,
+        )
+    except Exception as exc:
+        logger.error("Ranker failed: %s", exc)
+        from app.v2.agents.ranker import RankerResult, ScoredResult
+        scored = [ScoredResult(s, 0.7, 0.5, 0.7, 0.7) for s in all_sources[:cfg.research.top_k_full_scrape]]
+        ranked = RankerResult(top_k=scored, rest=[], all_ranked=scored)
+
+    top_k_sources = await _crawl_top_k(ranked.top_k, cfg)
+    try:
+        compressed = await compress_sources(ranked.rest, cfg=cfg)
+    except Exception as exc:
+        logger.error("Compressor failed: %s", exc)
+        compressed = []
+
+    try:
+        chunks = await process_sources(top_k_sources, compressed, topic=topic, cfg=cfg)
+    except Exception as exc:
+        logger.error("Processor failed: %s", exc)
+        chunks = []
+
+    rep_cfg = await load_active_representation_program(cfg.storage.sqlite_path)
+    program = RepresentationProgram(rep_cfg)
+    try:
+        graph_result: GraphBuildResult = await build_graph(
+            chunks,
+            graph_store=graph_store,
+            vector_store=vector_store,
+            keyword_store=keyword_store,
+            representation_program=program,
+            user_id=user_id,
+            cfg=cfg,
+        )
+        chunks_indexed = graph_result.chunks_indexed
+    except Exception as exc:
+        logger.error("Graph Builder failed: %s", exc)
+        chunks_indexed = 0
+
+    try:
+        wiki = await generate_wiki(topic, chunks, cfg=cfg)
+    except Exception as exc:
+        logger.error("Wiki Generator failed: %s", exc)
+        wiki = WikiDraft(topic=topic, title=f"Research: {topic}", summary="(generation failed)", sections=[])
+
+    revision_rounds = 0
+    for _ in range(cfg.research.max_revision_rounds):
+        try:
+            review = await review_wiki(wiki, topic, cfg=cfg)
+            if review.approved:
+                break
+            wiki = await revise_wiki(wiki, review, cfg=cfg)
+            revision_rounds += 1
+        except Exception as exc:
+            logger.error("Reviewer/Writer loop failed: %s", exc)
+            break
+
+    try:
+        report = await generate_report(topic, wiki, plan, all_sources, cfg=cfg)
+    except Exception as exc:
+        logger.error("Report Service failed: %s", exc)
+        from app.v2.agents.report_service import ResearchReport
+        report = ResearchReport(
+            topic=topic,
+            title=wiki.title,
+            executive_summary=wiki.summary,
+            key_findings=[],
+            sections=[],
+            references=[],
+        )
+
+    study_res = await StudyMemoryIngestor.ingest_study_turn(
+        user_query=query,
+        assistant_answer=report.executive_summary or report.markdown[:1200],
+        graph_store=graph_store,
+        vector_store=vector_store,
+        keyword_store=keyword_store,
+        user_id=user_id,
+        conversation_id=conversation_id,
+        topic_hint=topic,
+        cfg=cfg,
+    )
+
+    reward = compute_groundedness_reward(report.executive_summary, hybrid.selected_evidence)
+    traj_id = ""
+    if trajectory_store is not None:
+        try:
+            rec = await trajectory_store.log_trajectory(
+                TrajectoryRecord(
+                    user_id=user_id,
+                    conversation_id=conversation_id,
+                    query=query,
+                    route="research",
+                    channels=channels_used or ["web"],
+                    evidence_ids=evidence_ids,
+                    selected_answer=report.executive_summary,
+                    groundedness_reward=reward,
+                    advantage=0.0,
+                    metadata={"karl_steps": karl_res.steps_executed, "sources_found": len(all_sources)},
+                )
+            )
+            traj_id = rec.trajectory_id
+        except Exception as exc:
+            logger.warning("Research trajectory logging failed: %s", exc)
+
+    return OrchestratorResult(
+        route="research",
+        report=report,
+        wiki=wiki,
+        research_plan=plan,
+        sources_found=len(all_sources),
+        chunks_indexed=chunks_indexed + study_res.chunks_indexed,
+        revision_rounds=revision_rounds,
+        trajectory_id=traj_id,
+        evidence_channels=hybrid.channel_counts,
+        sufficiency_confidence=hybrid.sufficiency.confidence,
+        karl_steps=karl_res.steps_executed,
+        studied_topic=study_res.topic or topic,
+        sources_used=[r.title or r.url for r in report.references[:6]],
+    )
+
+
 async def run_research(
     query: str,
     history: Optional[list[dict]] = None,
     *,
     graph_store: GraphStore,
     vector_store: VectorStore,
+    keyword_store: Optional[KeywordStore] = None,
+    trajectory_store: Optional[SQLiteTrajectoryStore] = None,
+    user_id: str = "",
+    conversation_id: str = "",
     cfg: Optional[V2Config] = None,
 ) -> OrchestratorResult:
+    """
+    Main entry point for all user queries.
+    When `keyword_store` is supplied (standard v2 runtime), runs the full
+    11-stage Hybrid + KARL + AutoIndex + OAPL + StudyMemory pipeline.
+    """
+    if keyword_store is not None:
+        return await run_hybrid_orchestrator(
+            query,
+            history=history,
+            graph_store=graph_store,
+            vector_store=vector_store,
+            keyword_store=keyword_store,
+            trajectory_store=trajectory_store,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            cfg=cfg,
+        )
     """
     Main entry point for all user queries.
 
