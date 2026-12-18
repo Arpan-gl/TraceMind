@@ -110,7 +110,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const conversation = await createConversation("New conversation");
       setConversations((current) => [conversation, ...current.filter((item) => item.id !== conversation.id)]);
-      await openConversation(conversation.id);
+      setActiveConversationId(conversation.id);
+      setMessages([]);
       return conversation;
     } catch (startError) {
       setError(startError instanceof Error ? startError.message : "Could not start a new chat");

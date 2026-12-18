@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useRef, type FormEvent } from "react";
+import { memo, useEffect, useMemo, useState, useRef } from "react";
 import { Copy, Check, Send, Paperclip, Sparkles, StopCircle, Mic, Square } from "lucide-react";
 
 import { Button } from "./ui/button";
@@ -19,6 +19,49 @@ const SUGGESTIONS = [
   { title: "Draft Message", prompt: "Draft a polite email asking for an extension on a deadline." },
   { title: "Brainstorm Ideas", prompt: "Give me 5 creative ideas for a marketing campaign of a new SaaS." }
 ];
+
+const MessageBubble = memo(function MessageBubble({ message }: { message: Message }) {
+  const [copied, setCopied] = useState(false);
+  const isUser = message.role === "user";
+
+  const copyToClipboard = async () => {
+    try {
+      await navigator.clipboard.writeText(message.content);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (err) {
+      console.error("Failed to copy text: ", err);
+    }
+  };
+
+  return (
+    <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} mb-6 animate-fade-in`}>
+      <div
+        className={`group relative max-w-[80%] rounded-2xl px-4 py-3 text-sm shadow-sm transition-all leading-relaxed ${
+          isUser
+            ? "bg-brand text-white rounded-br-none"
+            : "bg-surface-100 text-surface-800 rounded-bl-none border border-surface-200"
+        }`}
+      >
+        <p className="whitespace-pre-wrap">{message.content}</p>
+
+        {!isUser && message.content && (
+          <button
+            type="button"
+            onClick={copyToClipboard}
+            className="absolute top-2 right-2 p-1 rounded-lg bg-white/90 border border-surface-200 text-surface-500 hover:text-surface-800 opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
+            title="Copy message"
+          >
+            {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
+      <span className="text-[10px] text-surface-400 mt-1 px-1">
+        {formatRelativeTime(message.created_at)}
+      </span>
+    </div>
+  );
+});
 
 export function ChatWindow() {
   const { activeConversationId, messages, loadingMessages, startConversation } = useAppContext();
@@ -215,51 +258,9 @@ export function ChatWindow() {
   }
 
   const visibleMessages = useMemo(
-    () => (isStreaming && streamText ? [...displayMessages, { id: "streaming", conversation_id: activeConversationId ?? "", role: "assistant" as const, content: streamText, token_count: 0, created_at: new Date().toISOString() }] : displayMessages),
+    () => (isStreaming && streamText ? [...displayMessages, { id: "streaming", conversation_id: activeConversationId ?? "", role: "assistant" as const, content: streamText, token_count: 0, created_at: "" }] : displayMessages),
     [activeConversationId, displayMessages, isStreaming, streamText],
   );
-
-  const MessageBubble = ({ message }: { message: Message }) => {
-    const [copied, setCopied] = useState(false);
-    const isUser = message.role === "user";
-
-    const copyToClipboard = async () => {
-      try {
-        await navigator.clipboard.writeText(message.content);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2000);
-      } catch (err) {
-        console.error("Failed to copy text: ", err);
-      }
-    };
-
-    return (
-      <div className={`flex flex-col ${isUser ? "items-end" : "items-start"} mb-6 animate-fade-in`}>
-        <div
-          className={`group relative max-w-[80%] rounded-2xl px-4 py-3 text-sm shadow-sm transition-all leading-relaxed ${
-            isUser
-              ? "bg-brand text-white rounded-br-none"
-              : "bg-surface-100 text-surface-800 rounded-bl-none border border-surface-200"
-          }`}
-        >
-          <p className="whitespace-pre-wrap">{message.content}</p>
-          
-          {!isUser && message.content && (
-            <button
-              onClick={copyToClipboard}
-              className="absolute top-2 right-2 p-1 rounded-lg bg-white/90 border border-surface-200 text-surface-500 hover:text-surface-800 opacity-0 group-hover:opacity-100 transition-opacity shadow-sm"
-              title="Copy message"
-            >
-              {copied ? <Check className="h-3.5 w-3.5 text-green-600" /> : <Copy className="h-3.5 w-3.5" />}
-            </button>
-          )}
-        </div>
-        <span className="text-[10px] text-surface-400 mt-1 px-1">
-          {formatRelativeTime(message.created_at)}
-        </span>
-      </div>
-    );
-  };
 
   return (
     <section className="flex h-full flex-1 flex-col bg-white text-surface-900">
@@ -327,6 +328,7 @@ export function ChatWindow() {
                     {SUGGESTIONS.map((suggestion, idx) => (
                       <button
                         key={idx}
+                        type="button"
                         onClick={() => void sendMessage(suggestion.prompt)}
                         className="flex flex-col items-start rounded-xl border border-surface-200 bg-white p-3 text-left transition duration-200 hover:border-brand hover:bg-brand-50/20 hover:shadow-sm"
                       >
