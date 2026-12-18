@@ -8,8 +8,6 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     groq_api_key: str = Field(default="", alias="GROQ_API_KEY")
-    openai_api_key: str = Field(default="", alias="OPENAI_API_KEY")
-    anthropic_api_key: str = Field(default="", alias="ANTHROPIC_API_KEY")
     # v2 additions — optional so existing deployments don't break
     openrouter_api_key: str = Field(default="", alias="OPENROUTER_API_KEY")
     tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY")

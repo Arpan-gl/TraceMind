@@ -195,9 +195,9 @@ def _build_v2_config(raw: dict) -> V2Config:
             level=logging_raw.get("level", "INFO"),
         ),
         # Keys come from env — never from yaml
-        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", ""),
-        groq_api_key=os.getenv("GROQ_API_KEY", ""),
-        tavily_api_key=os.getenv("TAVILY_API_KEY") or None,
+        openrouter_api_key=os.getenv("OPENROUTER_API_KEY", "").strip(),
+        groq_api_key=os.getenv("GROQ_API_KEY", "").strip(),
+        tavily_api_key=(os.getenv("TAVILY_API_KEY") or "").strip() or None,
     )
     return cfg
 

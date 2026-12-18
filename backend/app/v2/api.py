@@ -77,6 +77,8 @@ async def _ensure_state() -> None:
         _state.cfg = cfg
         _state.graph_store = graph_store
         _state.vector_store = vector_store
+        if not cfg.openrouter_api_key and not cfg.groq_api_key:
+            logger.warning("No LLM API keys configured (OPENROUTER_API_KEY / GROQ_API_KEY)")
 
 
 @asynccontextmanager
@@ -158,6 +160,8 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     timestamp: str
+    openrouter_configured: bool = False
+    groq_configured: bool = False
 
 
 class DocumentResponse(BaseModel):
@@ -221,6 +225,8 @@ async def health():
         status="ok",
         version="2.0.0",
         timestamp=datetime.now(tz=timezone.utc).isoformat(),
+        openrouter_configured=bool(_state.cfg.openrouter_api_key),
+        groq_configured=bool(_state.cfg.groq_api_key),
     )
 
 
