@@ -12,3 +12,7 @@ __pycache__/
 
 # Ignore OS files
 .DS_Store
+
+# Ignore local AI memory / planning docs (never push to GitHub)
+ai-memory/
+ai-memroy/
