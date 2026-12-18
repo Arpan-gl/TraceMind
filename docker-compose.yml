@@ -27,6 +27,8 @@ services:
       MAX_COMPLETION_TOKENS: ${MAX_COMPLETION_TOKENS:-1024}
       CHROMA_HOST: chroma
       CHROMA_PORT: 8000
+    volumes:
+      - backend_data:/app/data
     depends_on:
       postgres:
         condition: service_healthy
@@ -147,3 +149,4 @@ services:
 volumes:
   postgres_data:
   chroma_data:
+  backend_data:

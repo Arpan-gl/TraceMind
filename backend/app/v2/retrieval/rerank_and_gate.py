@@ -195,7 +195,7 @@ def select_evidence(
     max_items: int = 8,
     max_chars: int = 7000,
     max_per_source: int = 3,
-    min_score: float = 0.20,
+    min_score: float = 0.25,
 ) -> list[RerankedCandidate]:
     """Select diverse, high-scoring evidence within context token/char budget."""
     selected: list[RerankedCandidate] = []
@@ -203,7 +203,7 @@ def select_evidence(
     total_chars = 0
 
     for item in reranked:
-        if item.final_score < min_score and selected:
+        if item.final_score < min_score:
             continue
         source_key = item.candidate.source_url or item.candidate.title or item.candidate.doc_id
         if source_counts.get(source_key, 0) >= max_per_source:

@@ -297,3 +297,40 @@ async def test_hybrid_orchestrator_triggers_karl_when_evidence_insufficient(cfg,
     assert res.report is not None
     assert res.report.title == "QEC Report"
     assert res.trajectory_id != ""
+
+
+@pytest.mark.asyncio
+async def test_greeting_skips_unrelated_study_graph_context(cfg, real_stores):
+    gs, vs, bs, ts = real_stores
+    await StudyMemoryIngestor.ingest_study_turn(
+        user_query="Explain OAPL",
+        assistant_answer="OAPL is an off-policy RL algorithm handling 400 steps of lag.",
+        graph_store=gs,
+        vector_store=vs,
+        keyword_store=bs,
+        user_id="student_1",
+        conversation_id="tab_1",
+        cfg=cfg,
+    )
+
+    with patch(
+        "app.v2.agents.chat_agent.chat_completion",
+        new=AsyncMock(return_value="Hi! How can I help you study today?"),
+    ):
+        res = await run_hybrid_orchestrator(
+            "hi",
+            history=[],
+            graph_store=gs,
+            vector_store=vs,
+            keyword_store=bs,
+            trajectory_store=ts,
+            user_id="student_1",
+            conversation_id="tab_2",
+            cfg=cfg,
+        )
+
+    assert res.route == "chat"
+    assert res.chat_result is not None
+    assert "Hi!" in res.chat_result.answer
+    assert res.evidence_channels == {"vector": 0, "graph": 0, "bm25": 0}
+    assert res.studied_topic == ""

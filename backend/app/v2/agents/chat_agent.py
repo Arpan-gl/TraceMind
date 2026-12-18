@@ -80,6 +80,10 @@ Acknowledge this honestly, give the user a brief best-effort answer from
 general knowledge (clearly marked as such), and tell them you are
 queuing deep research on this topic."""
 
+_CONVERSATIONAL_SYSTEM = """You are TraceMind, a helpful AI study and research assistant.
+Respond naturally, warmly, and concisely to the user's message.
+If the user is greeting you or chatting casually, reply naturally and let them know you can help recall studied topics, answer questions, or run deep research."""
+
 
 def _build_context(chunks: list[VectorSearchResult]) -> tuple[str, list[str]]:
     """Build the context string and source titles from retrieved wiki chunks."""
@@ -126,6 +130,7 @@ async def answer_from_evidence(
     evidence: list[RerankedCandidate],
     history: Optional[list[dict]] = None,
     *,
+    intent: str = "wiki_query",
     cfg: Optional[V2Config] = None,
 ) -> tuple[ChatResult, OAPLSelectionResult]:
     """
@@ -136,6 +141,27 @@ async def answer_from_evidence(
         cfg = get_v2_config()
     if history is None:
         history = []
+
+    if intent == "chat" and not evidence:
+        messages = [
+            {"role": "system", "content": _CONVERSATIONAL_SYSTEM},
+            *history[-6:],
+            {"role": "user", "content": question},
+        ]
+        try:
+            answer = await chat_completion(
+                messages,
+                model=cfg.llm.cheap_model,
+                max_tokens=256,
+                temperature=0.4,
+                cfg=cfg,
+            )
+        except Exception as exc:
+            logger.error("Conversational chat LLM failed: %s", exc)
+            answer = "Hi! How can I help you study or research today?"
+        res = ChatResult(answer=answer, grounded=False, needs_research=False, sources_used=[])
+        oapl = select_best_oapl_candidate([CandidateTrajectory(answer=answer, prior_confidence=0.9)], [])
+        return res, oapl
 
     if not evidence:
         messages = [

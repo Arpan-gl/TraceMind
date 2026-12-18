@@ -181,6 +181,21 @@ async def run_hybrid_retrieval(
             ),
         )
 
+    # Pure greetings / casual chit-chat don't need study-graph retrieval
+    if analysis.intent == "chat" and not analysis.study_memory_focus:
+        return HybridRetrievalResult(
+            analysis=analysis,
+            expanded=ExpandedQuery(original=query, sub_queries=[analysis.normalized_query]),
+            selected_evidence=[],
+            sufficiency=SufficiencyDecision(
+                sufficient=True,
+                confidence=0.95,
+                coverage=1.0,
+                reason="Conversational greeting/chit-chat handled directly.",
+            ),
+            channel_counts={"vector": 0, "graph": 0, "bm25": 0},
+        )
+
     # Stage 2: Query Expansion / Decomposition
     expanded = await expand_query(analysis, cfg=cfg)
 

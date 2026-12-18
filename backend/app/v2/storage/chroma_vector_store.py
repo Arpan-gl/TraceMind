@@ -18,6 +18,7 @@ update this class — agents don't need to change.
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from typing import Any, Optional
 
@@ -58,6 +59,22 @@ class ChromaVectorStore(VectorStore):
         self._port = port
         self._client: Optional[chromadb.Client] = None
         self._collection = None
+        self._embed_lock = threading.Lock()
+        self._embed_warmed = False
+
+    def _ensure_embedder_warm(self) -> None:
+        if self._embed_warmed or self._collection is None:
+            return
+        with self._embed_lock:
+            if self._embed_warmed:
+                return
+            try:
+                ef = getattr(self._collection, "_embedding_function", None)
+                if ef is not None:
+                    ef(["warmup"])
+            except Exception:
+                pass
+            self._embed_warmed = True
 
     # ------ Lifecycle -------------------------------------------------------
 
@@ -124,6 +141,7 @@ class ChromaVectorStore(VectorStore):
             return
 
         def _upsert_sync():
+            self._ensure_embedder_warm()
             ids = [d.doc_id for d in documents]
             texts = [d.text for d in documents]
             # Chroma >= 0.6 requires non-empty metadata dicts — sanitize.
@@ -159,6 +177,7 @@ class ChromaVectorStore(VectorStore):
         self._assert_ready()
 
         def _search_sync():
+            self._ensure_embedder_warm()
             kwargs: dict[str, Any] = {
                 "query_texts": [query],
                 "n_results": n_results,

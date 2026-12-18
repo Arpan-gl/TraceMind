@@ -53,7 +53,8 @@ _DEEP_RESEARCH_RE = [
 _CHAT_RE = [
     re.compile(p, re.IGNORECASE)
     for p in (
-        r"^(hi|hello|hey|thanks|thank you)\b",
+        r"^(hi|hello|hey|hiya|yo|sup|thanks|thank you|ok|okay|bye|goodbye)\b",
+        r"^(how are you|good morning|good afternoon|good evening|what'?s up)\b",
     )
 ]
 

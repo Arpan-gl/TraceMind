@@ -243,19 +243,24 @@ async def run_hybrid_orchestrator(
             query,
             hybrid.selected_evidence,
             history=history,
+            intent=hybrid.analysis.intent,
             cfg=cfg,
         )
-        study_res = await StudyMemoryIngestor.ingest_study_turn(
-            user_query=query,
-            assistant_answer=chat_res.answer,
-            graph_store=graph_store,
-            vector_store=vector_store,
-            keyword_store=keyword_store,
-            user_id=user_id,
-            conversation_id=conversation_id,
-            topic_hint=" ".join(hybrid.analysis.key_entities[:3]),
-            cfg=cfg,
-        )
+        if hybrid.analysis.intent == "chat" and not hybrid.analysis.study_memory_focus:
+            from app.v2.memory.study_memory import StudyIngestionResult
+            study_res = StudyIngestionResult(skipped=True)
+        else:
+            study_res = await StudyMemoryIngestor.ingest_study_turn(
+                user_query=query,
+                assistant_answer=chat_res.answer,
+                graph_store=graph_store,
+                vector_store=vector_store,
+                keyword_store=keyword_store,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                topic_hint=" ".join(hybrid.analysis.key_entities[:3]),
+                cfg=cfg,
+            )
         traj_id = ""
         if trajectory_store is not None:
             try:
